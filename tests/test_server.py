@@ -1,0 +1,212 @@
+"""End-to-end HTTP integration tests for LanBeamServer."""
+
+from __future__ import annotations
+
+import http.client
+import io
+import json
+import tempfile
+import threading
+import unittest
+import urllib.parse
+import zipfile
+from pathlib import Path
+
+from lanbeam.server import LanBeamServer, ServerConfig
+from lanbeam.store import ShareStore
+
+
+class _RunningServer:
+    def __init__(self, **config_kwargs: object) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.storage_dir = Path(self._tmp.name)
+        self.store = ShareStore(self.storage_dir, max_file_size=config_kwargs.get("max_file_size"))  # type: ignore[arg-type]
+        cfg = ServerConfig(host="127.0.0.1", port=0, storage_dir=self.storage_dir, **config_kwargs)  # type: ignore[arg-type]
+        self.server = LanBeamServer(cfg, self.store)
+        self.port = self.server.config.port
+        self._thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+
+    def __enter__(self) -> _RunningServer:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self._thread.join(timeout=2)
+        self._tmp.cleanup()
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        body: bytes | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, dict[str, str], bytes]:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            conn.request(method, path, body=body, headers=headers or {})
+            resp = conn.getresponse()
+            data = resp.read()
+            resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+            return resp.status, resp_headers, data
+        finally:
+            conn.close()
+
+
+class ServerIntegrationTests(unittest.TestCase):
+    def test_upload_download_range_zip_and_delete(self) -> None:
+        with _RunningServer() as srv:
+            # 1. Index & info
+            status, headers, body = srv.request("GET", "/")
+            self.assertEqual(status, 200)
+            self.assertIn(b"LanBeam", body)
+
+            status, _, info_raw = srv.request("GET", "/api/info")
+            self.assertEqual(status, 200)
+            info = json.loads(info_raw)
+            self.assertFalse(info["pin_required"])
+
+            # 2. QR SVG endpoint
+            status, headers, svg = srv.request("GET", "/api/qr.svg")
+            self.assertEqual(status, 200)
+            self.assertIn("image/svg+xml", headers["content-type"])
+            self.assertIn(b"<svg", svg)
+
+            # 3. Streaming raw upload with Vietnamese UTF-8 filename
+            payload = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            status, _, up_raw = srv.request(
+                "POST",
+                "/api/upload",
+                body=payload,
+                headers={
+                    "Content-Type": "text/plain",
+                    "X-Filename": urllib.parse.quote("tài liệu mẫu.txt"),
+                },
+            )
+            self.assertEqual(status, 201)
+            uploaded = json.loads(up_raw)["file"]
+            self.assertEqual(uploaded["name"], "tài liệu mẫu.txt")
+            file_id = uploaded["id"]
+
+            # 4. Full download
+            status, headers, dl_body = srv.request("GET", f"/api/files/{file_id}/download")
+            self.assertEqual(status, 200)
+            self.assertEqual(dl_body, payload)
+            self.assertIn("attachment", headers["content-disposition"])
+
+            # 5. HTTP Range partial download
+            status, headers, partial = srv.request(
+                "GET",
+                f"/api/files/{file_id}/preview",
+                headers={"Range": "bytes=10-19"},
+            )
+            self.assertEqual(status, 206)
+            self.assertEqual(partial, b"ABCDEFGHIJ")
+            self.assertEqual(headers["content-range"], f"bytes 10-19/{len(payload)}")
+
+            # 6. Multipart upload (curl -F compatibility)
+            boundary = "----LanBeamTestBoundary"
+            multipart_body = (
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="file"; filename="second.txt"\r\n'
+                f"Content-Type: text/plain\r\n\r\n"
+                f"Second file content"
+                f"\r\n--{boundary}--\r\n"
+            ).encode("utf-8")
+            status, _, mp_raw = srv.request(
+                "POST",
+                "/api/upload",
+                body=multipart_body,
+                headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            )
+            self.assertEqual(status, 201)
+            self.assertEqual(json.loads(mp_raw)["file"]["name"], "second.txt")
+
+            # 7. Download all as ZIP
+            status, headers, zip_bytes = srv.request("GET", "/api/download-all.zip")
+            self.assertEqual(status, 200)
+            self.assertIn("application/zip", headers["content-type"])
+            with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+                names = set(zf.namelist())
+                self.assertEqual(names, {"tài liệu mẫu.txt", "second.txt"})
+                self.assertEqual(zf.read("second.txt"), b"Second file content")
+
+            # 8. Delete file
+            status, _, _ = srv.request("DELETE", f"/api/files/{file_id}")
+            self.assertEqual(status, 200)
+
+    def test_text_api(self) -> None:
+        with _RunningServer() as srv:
+            status, _, created = srv.request(
+                "POST",
+                "/api/texts",
+                body=json.dumps({"content": "Wifi pass: 12345678"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            self.assertEqual(status, 201)
+            text_id = json.loads(created)["text"]["id"]
+
+            status, _, listed = srv.request("GET", "/api/texts")
+            self.assertEqual(status, 200)
+            self.assertEqual(len(json.loads(listed)["texts"]), 1)
+
+            status, _, _ = srv.request("DELETE", f"/api/texts/{text_id}")
+            self.assertEqual(status, 200)
+
+    def test_pin_protection_flow(self) -> None:
+        with _RunningServer(pin="4321") as srv:
+            # Unauthenticated API call fails
+            status, _, _ = srv.request("GET", "/api/files")
+            self.assertEqual(status, 401)
+
+            # Wrong PIN fails
+            status, _, _ = srv.request(
+                "POST",
+                "/api/auth",
+                body=json.dumps({"pin": "0000"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            self.assertEqual(status, 401)
+
+            # Correct PIN sets HttpOnly cookie
+            status, headers, _ = srv.request(
+                "POST",
+                "/api/auth",
+                body=json.dumps({"pin": "4321"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            self.assertEqual(status, 200)
+            cookie = headers["set-cookie"].split(";")[0]
+
+            # Authenticated request succeeds
+            status, _, _ = srv.request("GET", "/api/files", headers={"Cookie": cookie})
+            self.assertEqual(status, 200)
+
+            # QR one-tap login via /?pin=4321 redirects and sets cookie
+            status, headers, _ = srv.request("GET", "/?pin=4321")
+            self.assertEqual(status, 302)
+            self.assertEqual(headers["location"], "/")
+            self.assertIn("lanbeam_session=", headers["set-cookie"])
+
+    def test_read_only_blocks_mutations(self) -> None:
+        with _RunningServer(read_only=True) as srv:
+            status, _, _ = srv.request(
+                "POST",
+                "/api/upload",
+                body=b"nope",
+                headers={"X-Filename": "nope.txt"},
+            )
+            self.assertEqual(status, 403)
+
+            status, _, _ = srv.request(
+                "POST",
+                "/api/texts",
+                body=json.dumps({"content": "blocked"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            self.assertEqual(status, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

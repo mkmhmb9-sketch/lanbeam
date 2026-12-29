@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lanbeam"
+version = "1.0.0"
+description = "Cross-platform offline LAN AirDrop over Wi-Fi — share files & text between PC and phone via QR code with zero dependencies."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.9"
+keywords = ["lan", "airdrop", "file-sharing", "wifi", "qr-code", "offline", "clipboard"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Intended Audience :: End Users/Desktop",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Communications :: File Sharing",
+    "Topic :: Utilities",
+]
+
+[project.scripts]
+lanbeam = "lanbeam.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["lanbeam*"]
+
+[tool.setuptools.package-data]
+lanbeam = ["static/*"]
