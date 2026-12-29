@@ -1,0 +1,70 @@
+name: Build Apps (Desktop & Android APK)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-desktop:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            artifact_name: LanBeam-Desktop-Windows
+            binary_name: LanBeam.exe
+            extra_flags: "--windowed"
+          - os: macos-latest
+            artifact_name: LanBeam-Desktop-macOS
+            binary_name: LanBeam
+            extra_flags: "--windowed"
+          - os: ubuntu-latest
+            artifact_name: LanBeam-Desktop-Linux
+            binary_name: LanBeam
+            extra_flags: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyInstaller
+        run: python -m pip install pyinstaller
+      - name: Build standalone Desktop App
+        shell: bash
+        run: |
+          SEP=":"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then SEP=";"; fi
+          pyinstaller --onefile --name LanBeam ${{ matrix.extra_flags }} \
+            --add-data "lanbeam/static${SEP}lanbeam/static" \
+            lanbeam_app.py
+      - name: Upload Desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: dist/
+
+  build-android-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Build Android Release APK
+        run: |
+          flutter pub get
+          flutter build apk --release
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LanBeam-Mobile-Android-APK
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk

@@ -30,6 +30,10 @@ classifiers = [
 
 [project.scripts]
 lanbeam = "lanbeam.cli:main"
+lanbeam-gui = "lanbeam.gui:main"
+
+[project.gui-scripts]
+lanbeam-app = "lanbeam.gui:main"
 
 [tool.setuptools.packages.find]
 include = ["lanbeam*"]

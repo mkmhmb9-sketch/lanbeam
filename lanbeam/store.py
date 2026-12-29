@@ -112,6 +112,7 @@ class ShareStore:
         self._files: dict[str, SharedFile] = {}
         self._texts: list[TextSnippet] = []
         self._subscribers: dict[str, EventSubscriber] = {}
+        self._listeners: list[Any] = []
         self._load_existing_directory()
 
     def _compute_sha256(self, path: Path) -> str:
@@ -163,8 +164,11 @@ class ShareStore:
                 if any(f.path == file_path for f in self._files.values()):
                     continue
                 record = self._make_record(file_path, sender=sender, managed=False)
+                record.created_at = time.time()
                 self._files[record.id] = record
                 added.append(record)
+        for record in added:
+            self.broadcast("file_added", record.to_dict())
         return added
 
     def save_uploaded_stream(
@@ -310,10 +314,21 @@ class ShareStore:
         with self._lock:
             return len(self._subscribers)
 
+    def add_listener(self, callback: Any) -> None:
+        with self._lock:
+            if callback not in self._listeners:
+                self._listeners.append(callback)
+
+    def remove_listener(self, callback: Any) -> None:
+        with self._lock:
+            if callback in self._listeners:
+                self._listeners.remove(callback)
+
     def broadcast(self, event_type: str, data: dict[str, Any]) -> None:
         payload = {"event": event_type, "data": data}
         with self._lock:
             subscribers = list(self._subscribers.values())
+            listeners = list(self._listeners)
         for sub in subscribers:
             try:
                 sub.events.put_nowait(payload)
@@ -323,6 +338,11 @@ class ShareStore:
                     sub.events.put_nowait(payload)
                 except queue.Empty:
                     pass
+        for cb in listeners:
+            try:
+                cb(event_type, data)
+            except Exception:
+                pass
 
     def stats(self) -> dict[str, Any]:
         with self._lock:

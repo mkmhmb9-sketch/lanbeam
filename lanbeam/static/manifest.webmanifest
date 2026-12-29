@@ -1,0 +1,17 @@
+{
+  "name": "LanBeam — Wi-Fi AirDrop",
+  "short_name": "LanBeam",
+  "description": "Chia sẻ tệp và văn bản siêu tốc qua Wi-Fi nội bộ, hoàn toàn offline.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F5F5F2",
+  "theme_color": "#1B5FE6",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
