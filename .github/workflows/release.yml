@@ -38,9 +38,6 @@ jobs:
           - os: windows-latest
             platform: Windows
             extra_flags: "--windowed"
-          - os: macos-latest
-            platform: macOS
-            extra_flags: "--windowed"
           - os: ubuntu-latest
             platform: Linux
             extra_flags: ""
@@ -69,12 +66,6 @@ jobs:
           mkdir -p release-assets
           if [[ "${{ matrix.platform }}" == "Windows" ]]; then
             cp dist/LanBeam.exe "release-assets/LanBeam-${TAG}-Windows.exe"
-          elif [[ "${{ matrix.platform }}" == "macOS" ]]; then
-            if [[ -d dist/LanBeam.app ]]; then
-              (cd dist && zip -r "../release-assets/LanBeam-${TAG}-macOS.zip" LanBeam.app)
-            else
-              (cd dist && zip -r "../release-assets/LanBeam-${TAG}-macOS.zip" LanBeam)
-            fi
           else
             cp dist/LanBeam "release-assets/LanBeam-${TAG}-Linux"
           fi
@@ -119,7 +110,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Download all built release assets
+      - name: Download built release assets
         uses: actions/download-artifact@v4
         with:
           path: all-assets
@@ -130,7 +121,7 @@ jobs:
           cd all-assets
           sha256sum * > SHA256SUMS.txt
           ls -lh
-      - name: Create or update GitHub Release
+      - name: Publish GitHub Release with .exe, .apk, and Linux binaries
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.meta.outputs.tag }}
@@ -141,24 +132,57 @@ jobs:
 
           ### Tải về & cài đặt ngay
           - **Windows (PC)**: Tải \`LanBeam-${TAG}-Windows.exe\` → Nhấp đúp để chạy ngay (không cần cài Python).
-          - **Android (Điện thoại)**: Tải \`LanBeam-${TAG}-Android.apk\` → Mở tệp để cài đặt ứng dụng LanBeam Mobile.
-          - **macOS**: Tải \`LanBeam-${TAG}-macOS.zip\` → Giải nén và mở \`LanBeam.app\`.
-          - **Linux**: Tải \`LanBeam-${TAG}-Linux\` → Chạy \`chmod +x LanBeam-${TAG}-Linux && ./LanBeam-${TAG}-Linux\`.
+          - **Android (Điện thoại)**: Tải \`LanBeam-${TAG}-Android.apk\` → Mở tệp \`.apk\` để cài đặt ứng dụng LanBeam Mobile.
+          - **Linux (x64)**: Tải \`LanBeam-${TAG}-Linux\` → Chạy \`chmod +x LanBeam-${TAG}-Linux && ./LanBeam-${TAG}-Linux\`.
+          - **macOS**: Tải \`LanBeam-${TAG}-macOS.zip\` (khi bản build macOS hoàn tất) hoặc chạy trực tiếp \`python3 lanbeam_app.py\`.
+          - **iPhone / iPad**: Quét mã QR trên màn hình máy tính bằng camera rồi chọn *Thêm vào màn hình chính*.
 
           ### Điểm nổi bật phiên bản ${TAG}
           - Truyền ảnh, video, tệp lớn (streaming 256 KB) và đồng bộ văn bản/clipboard hoàn toàn offline qua Wi-Fi nội bộ.
-          - Desktop App hỗ trợ HiDPI, Sáng/Tối, tiếng Việt/English, tìm kiếm, phím tắt và gửi Clipboard 1 chạm.
-          - Mobile App tích hợp tự động quét tìm máy tính cùng Wi-Fi, camera quét mã QR, ảnh thumbnail & phóng to ảnh.
+          - **Desktop App**: Hỗ trợ HiDPI sắc nét, chuyển Sáng/Tối, tiếng Việt/English, tìm kiếm tệp, menu chuột phải, phím tắt (\`Ctrl+O\`, \`F5\`, \`Delete\`) và gửi Clipboard 1 chạm.
+          - **Mobile App**: Tự động dò tìm máy tính chạy LanBeam cùng Wi-Fi (\`/api/ping\`), camera quét mã QR, ảnh thumbnail & phóng to ảnh, bộ lọc danh mục, hiện tốc độ \`MB/s\` và tự động kết nối lại SSE.
           - Kèm \`SHA256SUMS.txt\` để kiểm tra toàn vẹn tệp tải về.
           EOF
           )
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" all-assets/* --clobber
-            gh release edit "$TAG" --title "LanBeam ${TAG}" --notes "$NOTES"
+            gh release edit "$TAG" --title "LanBeam ${TAG} — Desktop (.exe) & Mobile (.apk)" --notes "$NOTES" --latest
           else
             gh release create "$TAG" all-assets/* \
-              --title "LanBeam ${TAG}" \
+              --title "LanBeam ${TAG} — Desktop (.exe) & Mobile (.apk)" \
               --notes "$NOTES" \
               --latest
           fi
+
+  build-macos:
+    needs: [meta, publish-release]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyInstaller
+        run: python -m pip install pyinstaller
+      - name: Build macOS Desktop App and attach to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.meta.outputs.tag }}
+        shell: bash
+        run: |
+          pyinstaller --onefile --clean --windowed --name LanBeam \
+            --hidden-import tkinter \
+            --hidden-import tkinter.ttk \
+            --hidden-import tkinter.filedialog \
+            --hidden-import tkinter.messagebox \
+            --add-data "lanbeam/static:lanbeam/static" \
+            lanbeam_app.py
+
+          mkdir -p release-assets
+          if [[ -d dist/LanBeam.app ]]; then
+            (cd dist && zip -r "../release-assets/LanBeam-${TAG}-macOS.zip" LanBeam.app)
+          else
+            (cd dist && zip -r "../release-assets/LanBeam-${TAG}-macOS.zip" LanBeam)
+          fi
+          gh release upload "$TAG" "release-assets/LanBeam-${TAG}-macOS.zip" --clobber
