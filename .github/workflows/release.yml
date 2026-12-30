@@ -1,27 +1,48 @@
-name: Build Apps (Desktop & Android APK)
+name: Release Apps (.exe, .apk, macOS, Linux)
 
 on:
-  workflow_dispatch:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
 
 jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.set_tag.outputs.tag }}
+    steps:
+      - id: set_tag
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
   build-desktop:
+    needs: meta
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: windows-latest
-            artifact_name: LanBeam-Desktop-Windows
-            binary_name: LanBeam.exe
+            platform: Windows
             extra_flags: "--windowed"
           - os: macos-latest
-            artifact_name: LanBeam-Desktop-macOS
-            binary_name: LanBeam
+            platform: macOS
             extra_flags: "--windowed"
           - os: ubuntu-latest
-            artifact_name: LanBeam-Desktop-Linux
-            binary_name: LanBeam
+            platform: Linux
             extra_flags: ""
     runs-on: ${{ matrix.os }}
     steps:
@@ -34,18 +55,38 @@ jobs:
       - name: Build standalone Desktop App
         shell: bash
         run: |
+          TAG="${{ needs.meta.outputs.tag }}"
           SEP=":"
           if [[ "$RUNNER_OS" == "Windows" ]]; then SEP=";"; fi
-          pyinstaller --onefile --name LanBeam ${{ matrix.extra_flags }} \
+          pyinstaller --onefile --clean --name LanBeam ${{ matrix.extra_flags }} \
+            --hidden-import tkinter \
+            --hidden-import tkinter.ttk \
+            --hidden-import tkinter.filedialog \
+            --hidden-import tkinter.messagebox \
             --add-data "lanbeam/static${SEP}lanbeam/static" \
             lanbeam_app.py
-      - name: Upload Desktop artifact
+
+          mkdir -p release-assets
+          if [[ "${{ matrix.platform }}" == "Windows" ]]; then
+            cp dist/LanBeam.exe "release-assets/LanBeam-${TAG}-Windows.exe"
+          elif [[ "${{ matrix.platform }}" == "macOS" ]]; then
+            if [[ -d dist/LanBeam.app ]]; then
+              (cd dist && zip -r "../release-assets/LanBeam-${TAG}-macOS.zip" LanBeam.app)
+            else
+              (cd dist && zip -r "../release-assets/LanBeam-${TAG}-macOS.zip" LanBeam)
+            fi
+          else
+            cp dist/LanBeam "release-assets/LanBeam-${TAG}-Linux"
+          fi
+          ls -lh release-assets/
+      - name: Upload Desktop release asset
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact_name }}
-          path: dist/
+          name: desktop-${{ matrix.platform }}
+          path: release-assets/*
 
   build-android-apk:
+    needs: meta
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -61,10 +102,63 @@ jobs:
           channel: stable
       - name: Build Android Release APK
         run: |
+          TAG="${{ needs.meta.outputs.tag }}"
           flutter pub get
           flutter build apk --release
-      - name: Upload Android APK artifact
+          mkdir -p ../release-assets
+          cp build/app/outputs/flutter-apk/app-release.apk "../release-assets/LanBeam-${TAG}-Android.apk"
+          ls -lh ../release-assets/
+      - name: Upload Android APK release asset
         uses: actions/upload-artifact@v4
         with:
-          name: LanBeam-Mobile-Android-APK
-          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+          name: mobile-Android
+          path: release-assets/*
+
+  publish-release:
+    needs: [meta, build-desktop, build-android-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download all built release assets
+        uses: actions/download-artifact@v4
+        with:
+          path: all-assets
+          merge-multiple: true
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          cd all-assets
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.meta.outputs.tag }}
+        shell: bash
+        run: |
+          NOTES=$(cat <<EOF
+          ## LanBeam ${TAG} — Offline Wi-Fi AirDrop (Máy tính & Điện thoại)
+
+          ### Tải về & cài đặt ngay
+          - **Windows (PC)**: Tải \`LanBeam-${TAG}-Windows.exe\` → Nhấp đúp để chạy ngay (không cần cài Python).
+          - **Android (Điện thoại)**: Tải \`LanBeam-${TAG}-Android.apk\` → Mở tệp để cài đặt ứng dụng LanBeam Mobile.
+          - **macOS**: Tải \`LanBeam-${TAG}-macOS.zip\` → Giải nén và mở \`LanBeam.app\`.
+          - **Linux**: Tải \`LanBeam-${TAG}-Linux\` → Chạy \`chmod +x LanBeam-${TAG}-Linux && ./LanBeam-${TAG}-Linux\`.
+
+          ### Điểm nổi bật phiên bản ${TAG}
+          - Truyền ảnh, video, tệp lớn (streaming 256 KB) và đồng bộ văn bản/clipboard hoàn toàn offline qua Wi-Fi nội bộ.
+          - Desktop App hỗ trợ HiDPI, Sáng/Tối, tiếng Việt/English, tìm kiếm, phím tắt và gửi Clipboard 1 chạm.
+          - Mobile App tích hợp tự động quét tìm máy tính cùng Wi-Fi, camera quét mã QR, ảnh thumbnail & phóng to ảnh.
+          - Kèm \`SHA256SUMS.txt\` để kiểm tra toàn vẹn tệp tải về.
+          EOF
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" all-assets/* --clobber
+            gh release edit "$TAG" --title "LanBeam ${TAG}" --notes "$NOTES"
+          else
+            gh release create "$TAG" all-assets/* \
+              --title "LanBeam ${TAG}" \
+              --notes "$NOTES" \
+              --latest
+          fi

@@ -9,6 +9,7 @@ import mimetypes
 import queue
 import re
 import socket
+import sys
 import tempfile
 import threading
 import urllib.parse
@@ -34,7 +35,17 @@ from .security import (
 )
 from .store import CHUNK_SIZE, ShareStore
 
-STATIC_DIR = Path(__file__).parent / "static"
+
+def _resolve_static_dir() -> Path:
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidate = Path(meipass) / "lanbeam" / "static"
+        if candidate.is_dir():
+            return candidate
+    return Path(__file__).parent / "static"
+
+
+STATIC_DIR = _resolve_static_dir()
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 

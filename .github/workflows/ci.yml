@@ -22,7 +22,7 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Verify editable package install
         run: |
-          python -m pip install --no-build-isolation --no-deps -e .
+          python -m pip install -e .
           lanbeam --version
 
   mobile-flutter:
