@@ -396,6 +396,21 @@ class ShareStore:
             peer_count = len(self._subscribers)
         self.broadcast("peers_updated", {"count": peer_count})
 
+    def disconnect_all_subscribers(self) -> None:
+        """Force-close all active SSE streams (e.g. when the session PIN changes)."""
+        sentinel = {"event": "__disconnect__", "data": {}}
+        with self._lock:
+            subscribers = list(self._subscribers.values())
+        for sub in subscribers:
+            try:
+                sub.events.put_nowait(sentinel)
+            except queue.Full:
+                try:
+                    sub.events.get_nowait()
+                    sub.events.put_nowait(sentinel)
+                except queue.Empty:
+                    pass
+
     def connected_peers_count(self) -> int:
         with self._lock:
             return len(self._subscribers)

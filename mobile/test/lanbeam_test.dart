@@ -141,6 +141,12 @@ void main() {
 
         final snippet = await client.sendText('OTP: 918273');
         expect(snippet.content, 'OTP: 918273');
+
+        final preCancelled = TransferCancelToken()..cancel();
+        await expectLater(
+          client.uploadFile(srcFile, cancelToken: preCancelled),
+          throwsA(isA<TransferCancelledException>()),
+        );
       } finally {
         client.close();
         await server.close(force: true);

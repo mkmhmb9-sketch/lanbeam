@@ -29,7 +29,7 @@ class SavedPublicFile {
   final String displayPath;
 }
 
-/// Bridge to Android native MediaStore downloads, FileProvider open, and Share Sheet intake.
+/// Bridge to Android native MediaStore downloads, WakeLock, cache cleanup, openUrl, and Share Sheet.
 class NativeBridge {
   NativeBridge._();
 
@@ -89,7 +89,7 @@ class NativeBridge {
     return null;
   }
 
-  /// Copy a downloaded temp file into Android public Pictures/Movies/Downloads/LanBeam.
+  /// Copy a downloaded temp file into Android public Pictures/Movies/Downloads/LanBeam (background thread).
   static Future<SavedPublicFile?> saveToPublicDownloads({
     required File sourceFile,
     required String fileName,
@@ -127,5 +127,29 @@ class NativeBridge {
     } catch (_) {
       return false;
     }
+  }
+
+  static Future<bool> openUrl(String url) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('openUrl', {'url': url});
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> setKeepScreenOn(bool enabled) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<bool>('setKeepScreenOn', {'enabled': enabled});
+    } catch (_) {}
+  }
+
+  static Future<void> deleteCacheFile(String path) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<bool>('deleteCacheFile', {'path': path});
+    } catch (_) {}
   }
 }

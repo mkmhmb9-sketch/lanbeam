@@ -68,6 +68,30 @@ class SecurityTests(unittest.TestCase):
         self.assertIn("iPhone", detect_device_label("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)", "192.168.1.9"))
         self.assertEqual(format_bytes(1536), "1.5 KB")
 
+    def test_windows_ipconfig_parser_and_priority(self) -> None:
+        from lanbeam.network import _interface_priority, parse_windows_ipconfig
+
+        sample = """
+Windows IP Configuration
+
+Ethernet adapter vEthernet (WSL (Hyper-V firewall)):
+   IPv4 Address. . . . . . . . . . . : 172.24.16.1
+   Subnet Mask . . . . . . . . . . . : 255.255.240.0
+
+Ethernet adapter VMware Network Adapter VMnet8:
+   IPv4 Address. . . . . . . . . . . : 192.168.152.1
+
+Wireless LAN adapter Wi-Fi:
+   IPv4 Address. . . . . . . . . . . : 192.168.1.45
+   Subnet Mask . . . . . . . . . . . : 255.255.255.0
+   Default Gateway . . . . . . . . . : 192.168.1.1
+"""
+        parsed = parse_windows_ipconfig(sample)
+        self.assertEqual(len(parsed), 3)
+        ordered = sorted(parsed, key=lambda item: _interface_priority(item[0], item[1], "172.24.16.1"))
+        # Real Wi-Fi adapter must rank ahead of WSL and VMware virtual adapters!
+        self.assertEqual(ordered[0], ("Wi-Fi", "192.168.1.45"))
+
 
 if __name__ == "__main__":
     unittest.main()

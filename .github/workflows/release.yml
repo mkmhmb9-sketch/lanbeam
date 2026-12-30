@@ -139,13 +139,13 @@ jobs:
           - **Linux (x64)**: Tải \`LanBeam-${TAG}-Linux\` → Chạy \`chmod +x LanBeam-${TAG}-Linux && ./LanBeam-${TAG}-Linux\`.
           - **iPhone / iPad**: Mở camera quét mã QR trên màn hình máy tính rồi chọn *Thêm vào màn hình chính*.
 
-          ### Điểm mới & cải tiến trong ${TAG}
-          - **Android lưu tệp công khai (MediaStore)**: Ảnh tự động lưu vào \`Pictures/LanBeam\` (hiện ngay trong Thư viện Ảnh), video vào \`Movies/LanBeam\`, tài liệu vào \`Download/LanBeam\`, kèm nút **Mở** trực tiếp ngay sau khi tải.
-          - **Android Share Sheet ("Chia sẻ → LanBeam")**: Chia sẻ ảnh, video, tệp hoặc link trực tiếp từ Thư viện / Chrome / Zalo / Telegram sang LanBeam để gửi nhanh về máy tính.
-          - **Tự động dò máy tính tức thì qua UDP Broadcast (<100ms)**: Tìm thấy máy tính chạy LanBeam ở bất kỳ cổng nào (kèm dự phòng quét HTTP \`/api/ping\`).
-          - **Desktop App không mất dữ liệu khi đổi cài đặt**: Đổi mã PIN (gõ tay hoặc tạo mới), bật Chỉ đọc hay đổi thư mục nhận đều áp dụng tức thì mà giữ nguyên tệp & văn bản đang chia sẻ.
-          - **Lưu lịch sử văn bản bền vững** (\`.lanbeam_texts.json\`) + nút **Xóa hết** và hộp **Trợ giúp Wi-Fi & Tường lửa** (\`?\`).
-          - **Đồng bộ bộ icon LanBeam** cho Windows \`.exe\`, cửa sổ Desktop, Android \`.apk\` và iOS, cùng sửa lỗi cập nhật Sáng/Tối & VI/EN tức thì trong màn hình chính Mobile.
+          ### Điểm nổi bật & sửa lỗi quan trọng trong ${TAG}
+          - **Sửa treo app (ANR) trên Android với video lớn**: Chuyển toàn bộ thao tác lưu MediaStore & Share Sheet sang luồng nền (buffer 256 KB), tự động dọn sạch tệp cache tạm sau khi gửi.
+          - **Truyền file nhiều GB mượt mà trên Mobile**: Thêm \`bufferOutput = false\` + cơ chế \`flush()\` backpressure thật cho upload (không nhảy \`%\` ảo, không tràn RAM), nút **Hủy (\`✕\`)** giữa chừng và giữ sáng màn hình (\`FLAG_KEEP_SCREEN_ON\`) khi đang gửi/tải.
+          - **Bảo mật mã PIN chặt chẽ hơn**: Giới hạn tối đa 5 lần nhập sai/phút theo IP (\`HTTP 429\`), tự động ngắt kết nối SSE cũ ngay lập tức khi máy tính đổi mã PIN.
+          - **Tải gộp \`.zip\` thông minh**: Dùng \`ZIP_STORED\` cho ảnh/video/PDF/ZIP đã nén sẵn (tránh treo CPU và timeout khi tải nhiều video).
+          - **Nhận diện đúng card Wi-Fi trên Windows**: Phân tích tên card mạng từ \`ipconfig\` để ưu tiên Wi-Fi/Ethernet thật hơn WSL/VMware/Docker/VPN, kèm nút **↻ Làm mới IP** ngay trên Desktop App và cảnh báo xác nhận trước khi đóng khi đang có thiết bị kết nối.
+          - **Mở link trực tiếp trong Tab Văn bản Mobile** + Android lưu ảnh/video/tệp trực tiếp vào Thư viện & Downloads công khai, hỗ trợ Android Share Sheet ("Chia sẻ → LanBeam") và UDP Discovery (<100ms).
           - Kèm \`SHA256SUMS.txt\` để kiểm tra toàn vẹn tệp.
           EOF
           )

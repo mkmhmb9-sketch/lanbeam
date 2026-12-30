@@ -48,6 +48,15 @@ def _resolve_static_dir() -> Path:
 
 STATIC_DIR = _resolve_static_dir()
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+_PRECOMPRESSED_EXTS = frozenset(
+    {
+        ".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".3gp",
+        ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".gif", ".avif",
+        ".mp3", ".aac", ".m4a", ".flac", ".ogg", ".opus",
+        ".zip", ".7z", ".rar", ".gz", ".bz2", ".xz", ".zst", ".tgz",
+        ".pdf", ".apk", ".ipa", ".dmg", ".docx", ".xlsx", ".pptx",
+    }
+)
 
 
 @dataclass
@@ -83,6 +92,11 @@ class LanBeamServer(ThreadingHTTPServer):
             self._discovery = UdpDiscoveryResponder(self.discovery_payload)
             self._discovery.start()
 
+    def refresh_addresses(self) -> list[NetworkAddress]:
+        """Re-scan active LAN interfaces (e.g. after switching Wi-Fi or hotspot)."""
+        self.addresses = list_lan_addresses()
+        return self.addresses
+
     def discovery_payload(self) -> dict[str, object]:
         return {
             "ok": True,
@@ -107,6 +121,8 @@ class LanBeamServer(ThreadingHTTPServer):
             if clean_pin != self.auth.pin:
                 self.config.pin = clean_pin
                 self.auth = PinAuthManager(pin=clean_pin)
+                # Kick any previously authenticated SSE streams so they re-authenticate
+                self.store.disconnect_all_subscribers()
         if read_only is not None:
             self.config.read_only = read_only
         if auto_clipboard is not None:
@@ -166,15 +182,28 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
         token = cookies.get(PinAuthManager.COOKIE_NAME)
         if self.server.auth.verify_token(token):
             return True
-        # Also allow X-LanBeam-Pin header for CLI/curl automation
+        # Also allow X-LanBeam-Pin header for CLI/mobile automation (rate-limited)
         header_pin = self.headers.get("X-LanBeam-Pin")
-        if header_pin and self.server.auth.verify_pin(header_pin):
-            return True
+        if header_pin is not None:
+            if self.server.auth.lockout_remaining(self._client_ip) > 0:
+                return False
+            if self.server.auth.verify_pin(header_pin):
+                self.server.auth.clear_failures(self._client_ip)
+                return True
+            self.server.auth.record_failure(self._client_ip)
         return False
 
     def _require_auth(self) -> bool:
         if self._is_authenticated():
             return True
+        retry_after = self.server.auth.lockout_remaining(self._client_ip)
+        if retry_after > 0:
+            self._send_json(
+                {"error": f"Too many PIN attempts. Try again in {retry_after}s.", "code": "RATE_LIMITED"},
+                status=HTTPStatus.TOO_MANY_REQUESTS,
+                extra_headers={"Retry-After": str(retry_after)},
+            )
+            return False
         self._send_json(
             {"error": "PIN authentication required", "code": "AUTH_REQUIRED"},
             status=HTTPStatus.UNAUTHORIZED,
@@ -441,6 +470,15 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
         self._send_json(payload)
 
     def _handle_auth(self) -> None:
+        retry_after = self.server.auth.lockout_remaining(self._client_ip)
+        if retry_after > 0:
+            self._send_json(
+                {"error": f"Too many wrong PIN attempts. Wait {retry_after}s.", "code": "RATE_LIMITED"},
+                status=HTTPStatus.TOO_MANY_REQUESTS,
+                extra_headers={"Retry-After": str(retry_after)},
+            )
+            return
+
         try:
             body = self._read_json_body(max_bytes=4096)
         except (ValueError, json.JSONDecodeError) as exc:
@@ -449,12 +487,21 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
 
         candidate = str(body.get("pin", ""))
         if not self.server.auth.verify_pin(candidate):
-            self._send_json(
-                {"error": "Incorrect PIN", "code": "INVALID_PIN"},
-                status=HTTPStatus.UNAUTHORIZED,
-            )
+            locked = self.server.auth.record_failure(self._client_ip)
+            if locked > 0:
+                self._send_json(
+                    {"error": f"Too many wrong PIN attempts. Wait {locked}s.", "code": "RATE_LIMITED"},
+                    status=HTTPStatus.TOO_MANY_REQUESTS,
+                    extra_headers={"Retry-After": str(locked)},
+                )
+            else:
+                self._send_json(
+                    {"error": "Incorrect PIN", "code": "INVALID_PIN"},
+                    status=HTTPStatus.UNAUTHORIZED,
+                )
             return
 
+        self.server.auth.clear_failures(self._client_ip)
         token = self.server.auth.issue_token()
         self._send_json(
             {"ok": True},
@@ -626,7 +673,12 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
                                 break
                             idx += 1
                     used_names.add(arcname)
-                    zf.write(rec.path, arcname=arcname)
+                    compress_type = (
+                        zipfile.ZIP_STORED
+                        if rec.path.suffix.lower() in _PRECOMPRESSED_EXTS
+                        else zipfile.ZIP_DEFLATED
+                    )
+                    zf.write(rec.path, arcname=arcname, compress_type=compress_type)
 
             tmp_zip.seek(0, 2)
             zip_size = tmp_zip.tell()
@@ -691,6 +743,9 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
             while not self.server.shutdown_event.is_set():
                 try:
                     item = subscriber.events.get(timeout=5.0)
+                    if item.get("event") == "__disconnect__":
+                        write_sse("auth_changed", {"reason": "pin_updated"})
+                        break
                     write_sse(item["event"], item["data"])
                 except queue.Empty:
                     self.wfile.write(b": keepalive\n\n")

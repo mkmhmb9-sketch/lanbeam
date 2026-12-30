@@ -521,25 +521,33 @@ class LanBeamDesktopApp:
         self.btn_copy_url = ttk.Button(url_row, style="Secondary.TButton", command=self._copy_url)
         self.btn_copy_url.pack(side="right")
 
-        if len(self.addresses) > 1:
-            ip_row = tk.Frame(qr_card)
-            ip_row.pack(fill="x", pady=(2, 0))
-            self._card_surfaces.append(ip_row)
-            self.lbl_adapter = tk.Label(ip_row, font=(self._font_family, 9))
-            self.lbl_adapter.pack(side="left", padx=(0, 6))
-            self._card_labels.append((self.lbl_adapter, "muted"))
+        ip_row = tk.Frame(qr_card)
+        ip_row.pack(fill="x", pady=(2, 0))
+        self._card_surfaces.append(ip_row)
+        self.lbl_adapter = tk.Label(ip_row, font=(self._font_family, 9))
+        self.lbl_adapter.pack(side="left", padx=(0, 6))
+        self._card_labels.append((self.lbl_adapter, "muted"))
 
-            ip_combo = ttk.Combobox(
-                ip_row,
-                textvariable=self.var_ip,
-                values=[a.ip for a in self.addresses],
-                state="readonly",
-                width=18,
-            )
-            ip_combo.pack(side="right", fill="x", expand=True)
-            ip_combo.bind("<<ComboboxSelected>>", lambda _e: self._update_qr_display())
-        else:
-            self.lbl_adapter = None
+        self.ip_combo = ttk.Combobox(
+            ip_row,
+            textvariable=self.var_ip,
+            values=[f"{a.ip} ({a.interface})" for a in self.addresses],
+            state="readonly",
+            width=18,
+        )
+        if self.addresses:
+            self.var_ip.set(f"{self.addresses[0].ip} ({self.addresses[0].interface})")
+        self.ip_combo.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self.ip_combo.bind("<<ComboboxSelected>>", lambda _e: self._update_qr_display())
+
+        self.btn_refresh_ip = ttk.Button(
+            ip_row,
+            text="↻",
+            width=3,
+            style="Secondary.TButton",
+            command=self._refresh_network_interfaces,
+        )
+        self.btn_refresh_ip.pack(side="right")
 
         # Settings Card
         cfg_outer, cfg_card = self._make_card(left)
@@ -961,11 +969,31 @@ class LanBeamDesktopApp:
         else:
             self._start_or_restart_server()
 
+    def _selected_bare_ip(self) -> str:
+        raw = self.var_ip.get().strip()
+        return raw.split(" ", 1)[0] if raw else "127.0.0.1"
+
+    def _refresh_network_interfaces(self) -> None:
+        prev_ip = self._selected_bare_ip()
+        if self.controller.server is not None:
+            self.addresses = self.controller.server.refresh_addresses()
+        else:
+            self.addresses = list_lan_addresses()
+        labels = [f"{a.ip} ({a.interface})" for a in self.addresses]
+        self.ip_combo.configure(values=labels)
+        matched = next((lbl for lbl, a in zip(labels, self.addresses) if a.ip == prev_ip), None)
+        if matched:
+            self.var_ip.set(matched)
+        elif labels:
+            self.var_ip.set(labels[0])
+        self._update_qr_display()
+        self._show_toast(f"IP: {self._selected_bare_ip()}")
+
     def _update_qr_display(self) -> None:
         srv = self.controller.server
         if srv is None:
             return
-        ip = self.var_ip.get()
+        ip = self._selected_bare_ip()
         display_url = srv.build_share_url(ip=ip, include_pin=False)
         qr_url = srv.build_share_url(ip=ip, include_pin=True)
         self.var_url.set(display_url)
@@ -1194,6 +1222,15 @@ class LanBeamDesktopApp:
             self._show_toast(self._tr("copied_text"))
 
     def _on_close(self) -> None:
+        peers = self.controller.store.connected_peers_count() if self.controller.store else 0
+        if peers > 0:
+            msg = (
+                f"Đang có {peers} thiết bị kết nối. Bạn có chắc muốn tắt LanBeam không?"
+                if self.lang == "vi"
+                else f"{peers} device(s) are currently connected. Stop LanBeam and quit?"
+            )
+            if not self.messagebox.askyesno(__app_name__, msg):
+                return
         self.controller.stop()
         self.root.destroy()
 

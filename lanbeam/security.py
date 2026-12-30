@@ -93,18 +93,60 @@ def generate_pin(length: int = 4) -> str:
 
 
 class PinAuthManager:
-    """Stateless HMAC-signed session tokens for optional PIN protection."""
+    """Stateless HMAC-signed session tokens with per-IP brute-force rate limiting."""
 
     COOKIE_NAME = "lanbeam_session"
 
-    def __init__(self, pin: str | None = None, ttl_seconds: int = 12 * 3600) -> None:
+    def __init__(
+        self,
+        pin: str | None = None,
+        ttl_seconds: int = 12 * 3600,
+        max_failures: int = 5,
+        lockout_seconds: int = 60,
+    ) -> None:
+        import threading
+
         self.pin = pin.strip() if pin else None
         self.ttl_seconds = ttl_seconds
+        self.max_failures = max_failures
+        self.lockout_seconds = lockout_seconds
         self._secret = secrets.token_bytes(32)
+        self._rate_lock = threading.Lock()
+        self._failures: dict[str, list[float]] = {}
+        self._locked_until: dict[str, float] = {}
 
     @property
     def enabled(self) -> bool:
         return bool(self.pin)
+
+    def lockout_remaining(self, client_ip: str) -> int:
+        """Return remaining lockout seconds for `client_ip`, or 0 if not locked."""
+        now = time.monotonic()
+        with self._rate_lock:
+            until = self._locked_until.get(client_ip, 0.0)
+            if until <= now:
+                self._locked_until.pop(client_ip, None)
+                return 0
+            return max(1, int(until - now + 0.999))
+
+    def record_failure(self, client_ip: str) -> int:
+        """Record a failed PIN attempt and return lockout seconds if now locked."""
+        now = time.monotonic()
+        cutoff = now - self.lockout_seconds
+        with self._rate_lock:
+            attempts = [ts for ts in self._failures.get(client_ip, []) if ts >= cutoff]
+            attempts.append(now)
+            if len(attempts) >= self.max_failures:
+                self._failures.pop(client_ip, None)
+                self._locked_until[client_ip] = now + self.lockout_seconds
+                return self.lockout_seconds
+            self._failures[client_ip] = attempts
+            return 0
+
+    def clear_failures(self, client_ip: str) -> None:
+        with self._rate_lock:
+            self._failures.pop(client_ip, None)
+            self._locked_until.pop(client_ip, None)
 
     def verify_pin(self, candidate: str | None) -> bool:
         if not self.enabled:

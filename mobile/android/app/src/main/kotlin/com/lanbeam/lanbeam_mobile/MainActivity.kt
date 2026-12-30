@@ -7,8 +7,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.view.WindowManager
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -16,27 +19,37 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "com.lanbeam.lanbeam_mobile/native"
+        private const val COPY_BUFFER_SIZE = 256 * 1024
+        private const val STALE_CACHE_MS = 60L * 60L * 1000L // 1 hour
     }
 
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var methodChannel: MethodChannel? = null
+
+    @Volatile
     private var pendingShare: Map<String, Any>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handleShareIntent(intent)
+        ioExecutor.execute { cleanupStaleShareCache() }
+        handleShareIntentAsync(intent, deliverLive = false)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val payload = handleShareIntent(intent)
-        if (payload != null) {
-            methodChannel?.invokeMethod("onShareReceived", payload)
-        }
+        handleShareIntentAsync(intent, deliverLive = true)
+    }
+
+    override fun onDestroy() {
+        ioExecutor.shutdownNow()
+        super.onDestroy()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -58,11 +71,14 @@ class MainActivity : FlutterActivity() {
                         result.error("INVALID_ARG", "sourcePath is required", null)
                         return@setMethodCallHandler
                     }
-                    try {
-                        val saved = saveFileToPublicStorage(File(sourcePath), fileName, mimeType)
-                        result.success(saved)
-                    } catch (e: Exception) {
-                        result.error("SAVE_FAILED", e.message, null)
+                    // Run all MediaStore file I/O off the Android Main UI Thread to prevent ANRs
+                    ioExecutor.execute {
+                        try {
+                            val saved = saveFileToPublicStorage(File(sourcePath), fileName, mimeType)
+                            mainHandler.post { result.success(saved) }
+                        } catch (e: Exception) {
+                            mainHandler.post { result.error("SAVE_FAILED", e.message, null) }
+                        }
                     }
                 }
 
@@ -76,8 +92,60 @@ class MainActivity : FlutterActivity() {
                     result.success(openDownloadedFile(uriOrPath, mimeType))
                 }
 
+                "openUrl" -> {
+                    val url = call.argument<String>("url")
+                    if (url.isNullOrBlank()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    result.success(openExternalUrl(url))
+                }
+
+                "setKeepScreenOn" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    mainHandler.post {
+                        if (enabled) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                    }
+                    result.success(true)
+                }
+
+                "deleteCacheFile" -> {
+                    val path = call.argument<String>("path")
+                    if (!path.isNullOrEmpty()) {
+                        ioExecutor.execute {
+                            try {
+                                val shareDir = File(cacheDir, "shared_intake").canonicalPath
+                                val target = File(path)
+                                if (target.canonicalPath.startsWith(shareDir) && target.exists()) {
+                                    target.delete()
+                                }
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                    result.success(true)
+                }
+
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    private fun cleanupStaleShareCache() {
+        try {
+            val shareDir = File(cacheDir, "shared_intake")
+            if (!shareDir.isDirectory) return
+            val cutoff = System.currentTimeMillis() - STALE_CACHE_MS
+            shareDir.listFiles()?.forEach { file ->
+                if (file.isFile && file.lastModified() < cutoff) {
+                    file.delete()
+                }
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -107,15 +175,20 @@ class MainActivity : FlutterActivity() {
             val insertedUri = resolver.insert(collection, values)
                 ?: throw IllegalStateException("MediaStore insert returned null")
 
-            resolver.openOutputStream(insertedUri)?.use { out ->
-                FileInputStream(source).use { input ->
-                    input.copyTo(out)
-                }
-            } ?: throw IllegalStateException("Could not open MediaStore output stream")
+            try {
+                resolver.openOutputStream(insertedUri)?.use { out ->
+                    FileInputStream(source).use { input ->
+                        input.copyTo(out, COPY_BUFFER_SIZE)
+                    }
+                } ?: throw IllegalStateException("Could not open MediaStore output stream")
 
-            values.clear()
-            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(insertedUri, values, null, null)
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                resolver.update(insertedUri, values, null, null)
+            } catch (e: Exception) {
+                resolver.delete(insertedUri, null, null)
+                throw e
+            }
 
             return mapOf(
                 "uri" to insertedUri.toString(),
@@ -139,7 +212,7 @@ class MainActivity : FlutterActivity() {
             }
             FileInputStream(source).use { input ->
                 FileOutputStream(dest).use { out ->
-                    input.copyTo(out)
+                    input.copyTo(out, COPY_BUFFER_SIZE)
                 }
             }
             MediaScannerConnection.scanFile(this, arrayOf(dest.absolutePath), arrayOf(mimeType), null)
@@ -173,35 +246,63 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun handleShareIntent(intent: Intent?): Map<String, Any>? {
-        if (intent == null) return null
-        val action = intent.action ?: return null
-        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return null
+    private fun openExternalUrl(url: String): Boolean {
+        return try {
+            val parsed = Uri.parse(url)
+            if (parsed.scheme != "http" && parsed.scheme != "https") return false
+            val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
 
-        val files = mutableListOf<Map<String, String>>()
+    private fun handleShareIntentAsync(intent: Intent?, deliverLive: Boolean) {
+        if (intent == null) return
+        val action = intent.action ?: return
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+
+        // Extract URIs/text quickly on the main thread, then copy streams off the main thread
+        val uris = mutableListOf<Uri>()
         var sharedText: String? = null
 
         if (action == Intent.ACTION_SEND) {
             val streamUri = getParcelableUri(intent, Intent.EXTRA_STREAM)
             if (streamUri != null) {
-                copyUriToCache(streamUri)?.let { files.add(it) }
+                uris.add(streamUri)
             } else {
                 sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
             }
         } else {
-            val uris = getParcelableUriList(intent, Intent.EXTRA_STREAM)
+            uris.addAll(getParcelableUriList(intent, Intent.EXTRA_STREAM))
+        }
+
+        if (uris.isEmpty() && sharedText.isNullOrEmpty()) return
+
+        ioExecutor.execute {
+            val files = mutableListOf<Map<String, String>>()
             for (uri in uris) {
                 copyUriToCache(uri)?.let { files.add(it) }
             }
+            if (files.isEmpty() && sharedText.isNullOrEmpty()) return@execute
+
+            val payload = mutableMapOf<String, Any>()
+            if (files.isNotEmpty()) payload["files"] = files
+            if (!sharedText.isNullOrEmpty()) payload["text"] = sharedText
+
+            mainHandler.post {
+                if (deliverLive && methodChannel != null) {
+                    // Deliver live to active Flutter UI without leaving duplicate pendingShare
+                    pendingShare = null
+                    methodChannel?.invokeMethod("onShareReceived", payload)
+                } else {
+                    pendingShare = payload
+                }
+            }
         }
-
-        if (files.isEmpty() && sharedText.isNullOrEmpty()) return null
-
-        val payload = mutableMapOf<String, Any>()
-        if (files.isNotEmpty()) payload["files"] = files
-        if (!sharedText.isNullOrEmpty()) payload["text"] = sharedText
-        pendingShare = payload
-        return payload
     }
 
     @Suppress("DEPRECATION")
@@ -230,7 +331,7 @@ class MainActivity : FlutterActivity() {
             val outFile = File(shareDir, "${System.currentTimeMillis()}_$safeName")
             contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(outFile).use { output ->
-                    input.copyTo(output)
+                    input.copyTo(output, COPY_BUFFER_SIZE)
                 }
             } ?: return null
             mapOf("path" to outFile.absolutePath, "name" to safeName)

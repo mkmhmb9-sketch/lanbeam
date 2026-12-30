@@ -106,7 +106,65 @@ def _discover_unix_interfaces() -> list[tuple[str, str]]:
     return results
 
 
+_IPV4_RE_PAT = None
+
+
+def parse_windows_ipconfig(output: str) -> list[tuple[str, str]]:
+    """Parse `ipconfig` text into (adapter_name, ipv4_address) pairs."""
+    import re
+
+    ipv4_re = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
+    results: list[tuple[str, str]] = []
+    current_adapter = "LAN"
+
+    for raw_line in output.splitlines():
+        line = raw_line.rstrip()
+        if not line:
+            continue
+        # Adapter headers start at column 0 and end with ':' (e.g. "Wireless LAN adapter Wi-Fi:")
+        if not raw_line[0].isspace() and line.endswith(":"):
+            header = line[:-1].strip()
+            for prefix in (
+                "Wireless LAN adapter ",
+                "Ethernet adapter ",
+                "Unknown adapter ",
+                "Tunnel adapter ",
+            ):
+                if header.startswith(prefix):
+                    header = header[len(prefix) :].strip()
+                    break
+            current_adapter = header or "LAN"
+            continue
+
+        lower = line.lower()
+        # Match IPv4 Address lines (ignore Subnet Mask / Default Gateway / DNS)
+        if ("ipv4" in lower or "ip address" in lower) and ":" in line:
+            value_part = line.split(":", 1)[1]
+            m = ipv4_re.search(value_part)
+            if m and _is_usable_lan_ipv4(m.group(1)):
+                results.append((current_adapter, m.group(1)))
+
+    return results
+
+
 def _discover_windows_interfaces() -> list[tuple[str, str]]:
+    try:
+        kwargs: dict[str, object] = {
+            "capture_output": True,
+            "text": True,
+            "timeout": 2,
+            "check": False,
+        }
+        if hasattr(subprocess, "CREATE_NO_WINDOW"):
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW  # type: ignore[attr-defined]
+        proc = subprocess.run(["ipconfig"], **kwargs)  # type: ignore[arg-type]
+        if proc.returncode == 0 and proc.stdout:
+            parsed = parse_windows_ipconfig(proc.stdout)
+            if parsed:
+                return parsed
+    except OSError:
+        pass
+
     results: list[tuple[str, str]] = []
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
@@ -118,13 +176,18 @@ def _discover_windows_interfaces() -> list[tuple[str, str]]:
     return results
 
 
-def _interface_priority(iface: str, ip: str, primary_ip: str) -> tuple[int, int, str]:
-    """Rank Wi-Fi/Ethernet interfaces above virtual/Docker/VPN bridges."""
-    is_primary = 0 if ip == primary_ip else 1
+def _interface_priority(iface: str, ip: str, primary_ip: str) -> tuple[int, int, int, str]:
+    """Rank real Wi-Fi/Ethernet adapters above WSL, Hyper-V, VMware, VirtualBox, Docker, and VPNs."""
     lower = iface.lower()
-    virtual_prefixes = ("docker", "br-", "veth", "virbr", "vmnet", "vbox", "tailscale", "wg", "tun", "utun")
-    is_virtual = 1 if lower.startswith(virtual_prefixes) else 0
-    return (is_primary, is_virtual, ip)
+    virtual_keywords = (
+        "docker", "br-", "veth", "virbr", "vmnet", "vmware", "vbox", "virtualbox",
+        "vethernet", "wsl", "hyper-v", "tailscale", "zerotier", "radmin", "hamachi",
+        "wireguard", "wg", "tun", "utun", "tap", "bluetooth", "loopback", "npcap",
+    )
+    is_virtual = 1 if any(kw in lower for kw in virtual_keywords) else 0
+    is_primary = 0 if (ip == primary_ip and not is_virtual) else 1
+    is_wifi_or_eth = 0 if any(k in lower for k in ("wi-fi", "wifi", "wlan", "en0", "eth", "ethernet", "wlp")) else 1
+    return (is_virtual, is_primary, is_wifi_or_eth, ip)
 
 
 def list_lan_addresses() -> list[NetworkAddress]:

@@ -30,6 +30,8 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  static final _urlRegex = RegExp(r'https?://[^\s<>"]+');
+
   int _tabIndex = 0;
   bool _loading = true;
   bool _sseConnected = false;
@@ -42,6 +44,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _activeTransferLabel;
   String? _activeTransferSpeed;
   double? _activeTransferProgress;
+  TransferCancelToken? _activeCancelToken;
 
   final _textCtrl = TextEditingController();
   StreamSubscription<SseEvent>? _sseSub;
@@ -70,6 +73,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _disposed = true;
+    _activeCancelToken?.cancel();
+    NativeBridge.setKeepScreenOn(false);
     _reconnectTimer?.cancel();
     _sseSub?.cancel();
     _shareSub?.cancel();
@@ -91,6 +96,10 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _cancelActiveTransfer() {
+    _activeCancelToken?.cancel();
+  }
+
   Future<void> _handleIncomingShare(IncomingSharePayload payload) async {
     if (widget.initialInfo.readOnly) {
       _toast(
@@ -108,6 +117,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (payload.files.isNotEmpty) {
       await _uploadLocalFiles(
         payload.files.map((f) => (File(f.path), f.name)).toList(),
+        cleanupCacheAfter: true,
       );
     }
   }
@@ -148,6 +158,17 @@ class _HomeScreenState extends State<HomeScreen> {
     _sseSub = widget.client.connectEvents().listen(
       (ev) {
         if (!mounted) return;
+        if (ev.event == 'auth_changed') {
+          _disposed = true;
+          _toast(
+            _vi
+                ? 'Mã PIN máy tính vừa thay đổi. Vui lòng kết nối lại.'
+                : 'Computer PIN changed. Please reconnect.',
+            isError: true,
+          );
+          Navigator.of(context).pop();
+          return;
+        }
         setState(() {
           if (ev.event == 'connected') {
             _sseConnected = true;
@@ -187,53 +208,79 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Future<void> _uploadLocalFiles(List<(File, String)> entries) async {
+  Future<void> _uploadLocalFiles(
+    List<(File, String)> entries, {
+    bool cleanupCacheAfter = false,
+  }) async {
     int uploadedCount = 0;
-    for (final (file, name) in entries) {
-      if (!await file.exists()) continue;
-      final watch = Stopwatch()..start();
-      setState(() {
-        _activeTransferLabel = '${_vi ? "Đang gửi" : "Sending"} $name';
-        _activeTransferSpeed = '0%';
-        _activeTransferProgress = 0;
-      });
-      try {
-        final uploaded = await widget.client.uploadFile(
-          file,
-          customName: name,
-          onProgress: (sent, total) {
-            if (mounted && total > 0) {
-              final secs = (watch.elapsedMilliseconds / 1000).clamp(0.1, 99999);
-              final bps = (sent / secs).round();
-              final pct = ((sent / total) * 100).round().clamp(0, 100);
-              setState(() {
-                _activeTransferProgress = sent / total;
-                _activeTransferSpeed = '$pct% · ${formatFileBytes(bps)}/s';
-              });
-            }
-          },
-        );
-        uploadedCount++;
-        if (mounted && !_files.any((f) => f.id == uploaded.id)) {
-          setState(() => _files = [uploaded, ..._files]);
-        }
-      } catch (err) {
-        _toast('${_vi ? "Lỗi gửi" : "Upload error"} $name: $err', isError: true);
-      }
-    }
+    bool cancelled = false;
+    final token = TransferCancelToken();
+    _activeCancelToken = token;
+    await NativeBridge.setKeepScreenOn(true);
 
-    if (mounted) {
-      setState(() {
-        _activeTransferLabel = null;
-        _activeTransferSpeed = null;
-        _activeTransferProgress = null;
-      });
-      if (uploadedCount > 0) {
-        _toast(
-          _vi
-              ? 'Đã gửi xong $uploadedCount tệp sang máy tính!'
-              : 'Sent $uploadedCount file(s) to computer!',
-        );
+    try {
+      for (final (file, name) in entries) {
+        if (token.isCancelled) {
+          cancelled = true;
+          break;
+        }
+        if (!await file.exists()) continue;
+        final watch = Stopwatch()..start();
+        setState(() {
+          _activeTransferLabel = '${_vi ? "Đang gửi" : "Sending"} $name';
+          _activeTransferSpeed = '0%';
+          _activeTransferProgress = 0;
+        });
+        try {
+          final uploaded = await widget.client.uploadFile(
+            file,
+            customName: name,
+            cancelToken: token,
+            onProgress: (sent, total) {
+              if (mounted && total > 0) {
+                final secs = (watch.elapsedMilliseconds / 1000).clamp(0.1, 99999);
+                final bps = (sent / secs).round();
+                final pct = ((sent / total) * 100).round().clamp(0, 100);
+                setState(() {
+                  _activeTransferProgress = sent / total;
+                  _activeTransferSpeed = '$pct% · ${formatFileBytes(bps)}/s';
+                });
+              }
+            },
+          );
+          uploadedCount++;
+          if (mounted && !_files.any((f) => f.id == uploaded.id)) {
+            setState(() => _files = [uploaded, ..._files]);
+          }
+        } on TransferCancelledException {
+          cancelled = true;
+          break;
+        } catch (err) {
+          _toast('${_vi ? "Lỗi gửi" : "Upload error"} $name: $err', isError: true);
+        } finally {
+          if (cleanupCacheAfter) {
+            await NativeBridge.deleteCacheFile(file.path);
+          }
+        }
+      }
+    } finally {
+      await NativeBridge.setKeepScreenOn(false);
+      if (mounted) {
+        setState(() {
+          _activeCancelToken = null;
+          _activeTransferLabel = null;
+          _activeTransferSpeed = null;
+          _activeTransferProgress = null;
+        });
+        if (cancelled) {
+          _toast(_vi ? 'Đã hủy gửi tệp.' : 'Upload cancelled.');
+        } else if (uploadedCount > 0) {
+          _toast(
+            _vi
+                ? 'Đã gửi xong $uploadedCount tệp sang máy tính!'
+                : 'Sent $uploadedCount file(s) to computer!',
+          );
+        }
       }
     }
   }
@@ -254,6 +301,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _downloadFile(SharedFileItem item) async {
     final watch = Stopwatch()..start();
+    final token = TransferCancelToken();
+    _activeCancelToken = token;
+    await NativeBridge.setKeepScreenOn(true);
+
     setState(() {
       _activeTransferLabel = '${_vi ? "Đang tải" : "Downloading"} ${item.name}';
       _activeTransferSpeed = '0%';
@@ -267,6 +318,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final savedTemp = await widget.client.downloadFile(
         item,
         stagingDir,
+        cancelToken: token,
         onProgress: (received, total) {
           if (mounted && total > 0) {
             final secs = (watch.elapsedMilliseconds / 1000).clamp(0.1, 99999);
@@ -284,6 +336,13 @@ class _HomeScreenState extends State<HomeScreen> {
       String openTarget = savedTemp.path;
 
       if (Platform.isAndroid) {
+        if (mounted) {
+          setState(() {
+            _activeTransferLabel = '${_vi ? "Đang lưu" : "Saving"} ${item.name}...';
+            _activeTransferSpeed = '';
+            _activeTransferProgress = null;
+          });
+        }
         final pub = await NativeBridge.saveToPublicDownloads(
           sourceFile: savedTemp,
           fileName: item.name,
@@ -314,11 +373,15 @@ class _HomeScreenState extends State<HomeScreen> {
               : null,
         );
       }
+    } on TransferCancelledException {
+      _toast(_vi ? 'Đã hủy tải xuống.' : 'Download cancelled.');
     } catch (err) {
       _toast('${_vi ? "Tải thất bại:" : "Download failed:"} $err', isError: true);
     } finally {
+      await NativeBridge.setKeepScreenOn(false);
       if (mounted) {
         setState(() {
+          _activeCancelToken = null;
           _activeTransferLabel = null;
           _activeTransferSpeed = null;
           _activeTransferProgress = null;
@@ -537,7 +600,8 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                             ),
                           ),
-                          if (_activeTransferSpeed != null)
+                          if (_activeTransferSpeed != null && _activeTransferSpeed!.isNotEmpty) ...[
+                            const SizedBox(width: 8),
                             Text(
                               _activeTransferSpeed!,
                               style: TextStyle(
@@ -547,6 +611,18 @@ class _HomeScreenState extends State<HomeScreen> {
                                 color: cs.onPrimaryContainer,
                               ),
                             ),
+                          ],
+                          if (_activeCancelToken != null) ...[
+                            const SizedBox(width: 4),
+                            IconButton(
+                              tooltip: vi ? 'Hủy' : 'Cancel',
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                              icon: Icon(Icons.close_rounded, size: 18, color: cs.onPrimaryContainer),
+                              onPressed: _cancelActiveTransfer,
+                            ),
+                          ],
                         ],
                       ),
                       const SizedBox(height: 6),
@@ -568,7 +644,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           floatingActionButton: _tabIndex == 0 && !readOnly
               ? FloatingActionButton.extended(
-                  onPressed: _pickAndUploadFiles,
+                  onPressed: _activeCancelToken != null ? null : _pickAndUploadFiles,
                   icon: const Icon(Icons.upload_file_rounded),
                   label: Text(vi ? 'Gửi tệp' : 'Send Files'),
                 )
@@ -719,7 +795,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               IconButton(
                                 tooltip: vi ? 'Tải về máy' : 'Download',
                                 icon: const Icon(Icons.download_rounded),
-                                onPressed: () => _downloadFile(f),
+                                onPressed: _activeCancelToken != null ? null : () => _downloadFile(f),
                               ),
                               if (!readOnly)
                                 IconButton(
@@ -814,6 +890,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (_, idx) {
                       final item = _texts[idx];
+                      final firstUrl = _urlRegex.firstMatch(item.content)?.group(0);
                       return Card(
                         elevation: 0,
                         shape: RoundedRectangleBorder(
@@ -835,9 +912,16 @@ class _HomeScreenState extends State<HomeScreen> {
                                   Expanded(
                                     child: Text(
                                       item.sender,
+                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                                     ),
                                   ),
+                                  if (firstUrl != null)
+                                    TextButton.icon(
+                                      onPressed: () => NativeBridge.openUrl(firstUrl),
+                                      icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                                      label: Text(vi ? 'Mở link' : 'Open'),
+                                    ),
                                   TextButton.icon(
                                     onPressed: () async {
                                       await Clipboard.setData(ClipboardData(text: item.content));

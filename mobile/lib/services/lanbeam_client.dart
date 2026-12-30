@@ -14,6 +14,40 @@ class LanBeamApiException implements Exception {
   String toString() => message;
 }
 
+class TransferCancelledException implements Exception {
+  const TransferCancelledException();
+
+  @override
+  String toString() => 'Transfer cancelled';
+}
+
+/// Cooperative cancellation handle for active uploads and downloads.
+class TransferCancelToken {
+  bool _cancelled = false;
+  final List<void Function()> _listeners = [];
+
+  bool get isCancelled => _cancelled;
+
+  void onCancel(void Function() cb) {
+    if (_cancelled) {
+      cb();
+    } else {
+      _listeners.add(cb);
+    }
+  }
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    for (final cb in List<void Function()>.from(_listeners)) {
+      try {
+        cb();
+      } catch (_) {}
+    }
+    _listeners.clear();
+  }
+}
+
 /// Pure dart:io HTTP + streaming transfer + SSE client for LanBeam servers.
 class LanBeamClient {
   LanBeamClient({
@@ -25,6 +59,8 @@ class LanBeamClient {
             : baseUrl {
     _http = HttpClient()..connectionTimeout = timeout;
   }
+
+  static const int _flushIntervalBytes = 256 * 1024;
 
   final String baseUrl;
   String? pin;
@@ -41,7 +77,7 @@ class LanBeamClient {
       '$baseUrl/api/files/${Uri.encodeComponent(fileId)}/preview';
 
   void _applyAuthHeaders(HttpClientRequest req) {
-    req.headers.set('User-Agent', 'LanBeamMobile/1.0 (${Platform.operatingSystem})');
+    req.headers.set('User-Agent', 'LanBeamMobile/1.2 (${Platform.operatingSystem})');
     if (_sessionCookie != null && _sessionCookie!.isNotEmpty) {
       req.headers.set('Cookie', _sessionCookie!);
     }
@@ -114,51 +150,87 @@ class LanBeamClient {
     await _jsonRequest('DELETE', '/api/files/${Uri.encodeComponent(fileId)}');
   }
 
-  /// Stream a file directly from phone storage to the PC with live byte progress.
+  /// Stream a file directly from phone storage to PC with true network backpressure & cancel support.
   Future<SharedFileItem> uploadFile(
     File file, {
     String? customName,
+    TransferCancelToken? cancelToken,
     void Function(int sentBytes, int totalBytes)? onProgress,
   }) async {
+    if (cancelToken?.isCancelled == true) {
+      throw const TransferCancelledException();
+    }
     final totalBytes = await file.length();
     final filename = customName ?? file.uri.pathSegments.last;
     final uri = Uri.parse('$baseUrl/api/upload');
 
     final req = await _http.postUrl(uri);
+    req.bufferOutput = false;
     _applyAuthHeaders(req);
     req.headers.set('Content-Type', 'application/octet-stream');
     req.headers.set('X-Filename', Uri.encodeComponent(filename));
     req.headers.contentLength = totalBytes;
 
+    cancelToken?.onCancel(() {
+      try {
+        req.abort(const TransferCancelledException());
+      } catch (_) {}
+    });
+
     int sent = 0;
-    await for (final chunk in file.openRead()) {
-      req.add(chunk);
-      sent += chunk.length;
+    int unflushed = 0;
+    try {
+      await for (final chunk in file.openRead()) {
+        if (cancelToken?.isCancelled == true) {
+          req.abort(const TransferCancelledException());
+          throw const TransferCancelledException();
+        }
+        req.add(chunk);
+        sent += chunk.length;
+        unflushed += chunk.length;
+        if (unflushed >= _flushIntervalBytes) {
+          await req.flush();
+          unflushed = 0;
+          onProgress?.call(sent, totalBytes);
+        }
+      }
+      if (unflushed > 0) {
+        await req.flush();
+      }
       onProgress?.call(sent, totalBytes);
-    }
 
-    final resp = await req.close();
-    _captureCookies(resp);
-    final raw = await utf8.decoder.bind(resp).join();
-    final decoded = raw.isNotEmpty
-        ? jsonDecode(raw) as Map<String, dynamic>
-        : <String, dynamic>{};
+      final resp = await req.close();
+      _captureCookies(resp);
+      final raw = await utf8.decoder.bind(resp).join();
+      final decoded = raw.isNotEmpty
+          ? jsonDecode(raw) as Map<String, dynamic>
+          : <String, dynamic>{};
 
-    if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      throw LanBeamApiException(
-        (decoded['error'] ?? 'Upload failed (${resp.statusCode})').toString(),
-        statusCode: resp.statusCode,
-      );
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw LanBeamApiException(
+          (decoded['error'] ?? 'Upload failed (${resp.statusCode})').toString(),
+          statusCode: resp.statusCode,
+        );
+      }
+      return SharedFileItem.fromJson(decoded['file'] as Map<String, dynamic>);
+    } catch (err) {
+      if (cancelToken?.isCancelled == true || err is TransferCancelledException) {
+        throw const TransferCancelledException();
+      }
+      rethrow;
     }
-    return SharedFileItem.fromJson(decoded['file'] as Map<String, dynamic>);
   }
 
-  /// Stream a shared file from the PC directly to `targetDirectory` on the phone.
+  /// Stream a shared file from the PC directly to `targetDirectory` on the phone with cancel support.
   Future<File> downloadFile(
     SharedFileItem item,
     Directory targetDirectory, {
+    TransferCancelToken? cancelToken,
     void Function(int receivedBytes, int totalBytes)? onProgress,
   }) async {
+    if (cancelToken?.isCancelled == true) {
+      throw const TransferCancelledException();
+    }
     if (!await targetDirectory.exists()) {
       await targetDirectory.create(recursive: true);
     }
@@ -167,6 +239,11 @@ class LanBeamClient {
     );
     final req = await _http.getUrl(uri);
     _applyAuthHeaders(req);
+    cancelToken?.onCancel(() {
+      try {
+        req.abort(const TransferCancelledException());
+      } catch (_) {}
+    });
 
     final resp = await req.close();
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
@@ -191,15 +268,30 @@ class LanBeamClient {
     final sink = outFile.openWrite();
     int received = 0;
     final total = resp.contentLength > 0 ? resp.contentLength : item.size;
+    bool completed = false;
     try {
       await for (final chunk in resp) {
+        if (cancelToken?.isCancelled == true) {
+          throw const TransferCancelledException();
+        }
         sink.add(chunk);
         received += chunk.length;
         onProgress?.call(received, total);
       }
-    } finally {
       await sink.flush();
+      completed = true;
+    } catch (err) {
+      if (cancelToken?.isCancelled == true || err is TransferCancelledException) {
+        throw const TransferCancelledException();
+      }
+      rethrow;
+    } finally {
       await sink.close();
+      if (!completed) {
+        try {
+          if (await outFile.exists()) await outFile.delete();
+        } catch (_) {}
+      }
     }
     return outFile;
   }

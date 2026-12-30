@@ -239,6 +239,67 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertEqual(status304, 304)
             self.assertEqual(empty_body, b"")
 
+    def test_pin_bruteforce_lockout_and_smart_zip(self) -> None:
+        with _RunningServer(pin="2468") as srv:
+            # 5 wrong PIN attempts trigger HTTP 429 lockout
+            for attempt in range(4):
+                st, _, _ = srv.request(
+                    "POST",
+                    "/api/auth",
+                    body=json.dumps({"pin": "0000"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                )
+                self.assertEqual(st, 401, f"Expected 401 on attempt {attempt + 1}")
+
+            st5, hdrs5, _ = srv.request(
+                "POST",
+                "/api/auth",
+                body=json.dumps({"pin": "0000"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            self.assertEqual(st5, 429)
+            self.assertIn("retry-after", hdrs5)
+
+            # Even correct PIN is blocked during lockout
+            st6, _, _ = srv.request(
+                "POST",
+                "/api/auth",
+                body=json.dumps({"pin": "2468"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            self.assertEqual(st6, 429)
+
+            # Changing PIN clears lockout and kicks existing SSE subscribers
+            sub = srv.store.subscribe("OldPhone")
+            _ = sub.events.get(timeout=1)  # peers_updated from subscribe
+            srv.server.update_settings(pin="1122", update_pin=True)
+            sentinel = sub.events.get(timeout=1)
+            self.assertEqual(sentinel["event"], "__disconnect__")
+            srv.store.unsubscribe(sub.client_id)
+
+            # Upload an already-compressed .mp4 and a plain .txt, verify ZIP_STORED vs ZIP_DEFLATED
+            auth_hdr = {"X-LanBeam-Pin": "1122"}
+            st, _, _ = srv.request(
+                "POST",
+                "/api/upload",
+                body=b"\x00\x00\x00\x18ftypmp42" + b"X" * 2048,
+                headers={**auth_hdr, "X-Filename": "clip.mp4"},
+            )
+            self.assertEqual(st, 201)
+            st, _, _ = srv.request(
+                "POST",
+                "/api/upload",
+                body=b"compressible text " * 200,
+                headers={**auth_hdr, "X-Filename": "notes.txt"},
+            )
+            self.assertEqual(st, 201)
+
+            st, _, zip_data = srv.request("GET", "/api/download-all.zip", headers=auth_hdr)
+            self.assertEqual(st, 200)
+            with zipfile.ZipFile(io.BytesIO(zip_data)) as zf:
+                self.assertEqual(zf.getinfo("clip.mp4").compress_type, zipfile.ZIP_STORED)
+                self.assertEqual(zf.getinfo("notes.txt").compress_type, zipfile.ZIP_DEFLATED)
+
 
 if __name__ == "__main__":
     unittest.main()
