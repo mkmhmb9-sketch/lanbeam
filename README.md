@@ -8,32 +8,33 @@
 
 ## Tải về & Cài đặt ngay (Releases)
 
-Vào trang **[GitHub Releases (Bản mới nhất `v1.3.0`)](https://github.com/mkmhmb9-sketch/lanbeam/releases/latest)** để tải sẵn tệp cài đặt, không cần cài Python hay Flutter:
+Vào trang **[GitHub Releases (Bản mới nhất `v1.4.0`)](https://github.com/mkmhmb9-sketch/lanbeam/releases/latest)** để tải sẵn tệp cài đặt, không cần cài Python hay Flutter:
 
 | Thiết bị | Tệp tải về trong Releases | Cách dùng |
 |---|---|---|
-| **Windows (PC)** | `LanBeam-v1.3.0-Windows.exe` | Nhấp đúp để chạy ngay (có icon LanBeam) |
-| **Android (Khuyên dùng)** | `LanBeam-v1.3.0-Android-arm64.apk` | Bản gọn nhẹ (~24 MB), ký Release Key cố định để cập nhật đè về sau |
-| **Android (Máy cũ 32-bit)** | `LanBeam-v1.3.0-Android-universal.apk` | Bản đa kiến trúc dự phòng |
-| **Linux (x64)** | `LanBeam-v1.3.0-Linux` | `chmod +x` rồi chạy trực tiếp |
-| **macOS** | `LanBeam-v1.3.0-macOS.zip` | Giải nén và mở `LanBeam.app` |
-| **iPhone / iPad** | Không cần tải (Quét QR) | Mở camera quét QR trên PC → *Thêm vào MH chính* |
+| **Windows (PC)** | `LanBeam-v1.4.0-Windows.exe` | Nhấp đúp để chạy ngay (có icon LanBeam) |
+| **Android (Khuyên dùng)** | `LanBeam-v1.4.0-Android-arm64.apk` | Bản gọn nhẹ (~24 MB), hỗ trợ **Chia sẻ trực tiếp giữa 2 điện thoại** & cài đè cập nhật |
+| **Android (Máy cũ 32-bit)** | `LanBeam-v1.4.0-Android-universal.apk` | Bản đa kiến trúc dự phòng |
+| **Linux (x64)** | `LanBeam-v1.4.0-Linux` | `chmod +x` rồi chạy trực tiếp |
+| **macOS** | `LanBeam-v1.4.0-macOS.zip` | Giải nén và mở `LanBeam.app` |
+| **iPhone / iPad** | Không cần tải (Quét QR) | Mở camera quét QR trên PC **hoặc điện thoại Android phát LanBeam** |
 
 ---
 
 ## Bộ ứng dụng bao gồm
 
 1. **LanBeam Desktop App** (`lanbeam/gui.py`, `lanbeam_app.py`) — Cửa sổ phần mềm máy tính trực quan (Windows / macOS / Linux, dùng Tkinter có sẵn — **0 thư viện phụ thuộc**):
-   - Hỗ trợ **HiDPI** sắc nét, chuyển đổi **Sáng / Tối** và **Tiếng Việt / English**, tìm kiếm tệp tức thì, menu chuột phải, phím tắt (`Ctrl+O`, `F5`, `Delete`) và hộp trợ giúp tường lửa (`?`).
+   - Hỗ trợ **HiDPI** sắc nét, chuyển đổi **Sáng / Tối** và **Tiếng Việt / English**, tìm kiếm tệp tức thì, chọn nhiều tệp, menu chuột phải, phím tắt (`Ctrl+O`, `F5`, `Delete`) và hộp trợ giúp tường lửa (`?`).
    - Hiển thị **mã QR trực tiếp trên cửa sổ**, nút **Gửi Clipboard** 1 chạm, **lưu lịch sử văn bản bền vững**, đổi **mã PIN / Chỉ đọc / thư mục lưu** tức thì mà không làm mất tệp đang chia sẻ.
    - Kèm script nhấp đúp ([LanBeam-Windows.bat](launchers/LanBeam-Windows.bat), [LanBeam-macOS.command](launchers/LanBeam-macOS.command)) và GitHub Actions tự đóng gói thành `.exe` có icon riêng.
 2. **LanBeam Mobile App** (`mobile/`) — Ứng dụng điện thoại gốc viết bằng **Flutter (Android & iOS)**:
-   - **Tự động dò tìm máy tính tức thì qua UDP Broadcast (<100ms)** ở mọi cổng (kèm quét dự phòng `/api/ping`) và tích hợp **camera quét mã QR** (`mobile_scanner`).
-   - **Lưu tệp trực tiếp vào Thư viện & Downloads công khai** (`Pictures/LanBeam`, `Movies/LanBeam`, `Download/LanBeam`) kèm nút **Mở** ngay sau khi tải.
-   - **Android Share Sheet ("Chia sẻ → LanBeam")**: Chia sẻ ảnh, video, tài liệu hoặc link từ bất kỳ ứng dụng nào sang LanBeam để gửi về máy tính trong 1 chạm.
+   - **Chia sẻ trực tiếp giữa 2 điện thoại (Phone-to-Phone P2P Host Mode)**: Bấm **"Phát Wi-Fi từ máy này"** để biến điện thoại thành trạm phát LanBeam kèm mã QR, chạy nền bền bỉ bằng Android Foreground Service + Wi-Fi Lock, hoạt động tốt trên cả Wi-Fi lẫn **Điểm phát sóng di động (Hotspot)** không cần router, và cho phép **iPhone hoặc điện thoại không cài app** quét QR dùng ngay trên trình duyệt.
+   - **Tự động dò tìm máy tính & điện thoại tức thì qua UDP Broadcast (<100ms)** ở mọi cổng (kèm quét dự phòng `/api/ping`) và tích hợp **camera quét mã QR** (`mobile_scanner`).
+   - **Lưu tệp trực tiếp vào Thư viện & Downloads công khai** (`Pictures/LanBeam`, `Movies/LanBeam`, `Download/LanBeam`) kèm nút **Mở** ngay sau khi tải hoặc khi nhận tệp ở chế độ Host.
+   - **Android Share Sheet ("Chia sẻ → LanBeam")**: Chia sẻ ảnh, video, tài liệu hoặc link từ bất kỳ ứng dụng nào sang LanBeam để gửi sang máy tính hoặc phát ngay cho điện thoại khác trong 1 chạm.
    - Xem **ảnh thu nhỏ (thumbnail)** & phóng to ảnh trực tiếp trong app, lọc theo danh mục, hiển thị tốc độ `MB/s`, nút **Dán & Gửi Clipboard** 1 chạm và tự động kết nối lại SSE.
 3. **Chế độ quét QR không cần cài app (PWA + CLI)** (`lanbeam.py`):
-   - Tối ưu tốc độ truyền với khối 256 KB, nén Gzip + ETag cache, hỗ trợ **dán ảnh chụp màn hình trực tiếp (`Ctrl+V`)**, hủy tải lên giữa chừng, lọc danh mục và xem ảnh thumbnail ngay trên trình duyệt.
+   - Tối ưu tốc độ truyền với khối 256 KB, nén Gzip + ETag cache, hỗ trợ **dán ảnh chụp màn hình trực tiếp (`Ctrl+V`)**, hủy tải lên giữa chừng, lọc danh mục, chế độ `--https` tùy chọn và xem ảnh thumbnail ngay trên trình duyệt.
 
 ---
 

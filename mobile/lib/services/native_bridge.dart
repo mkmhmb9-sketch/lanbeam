@@ -152,4 +152,37 @@ class NativeBridge {
       await _channel.invokeMethod<bool>('deleteCacheFile', {'path': path});
     } catch (_) {}
   }
+
+  static Future<bool> startHostService({
+    required String title,
+    required String text,
+  }) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('startHostService', {
+        'title': title,
+        'text': text,
+      });
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> stopHostService() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<bool>('stopHostService');
+    } catch (_) {}
+  }
+
+  static Future<String?> getDeviceName() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final name = await _channel.invokeMethod<String>('getDeviceName');
+      return (name != null && name.trim().isNotEmpty) ? name.trim() : null;
+    } catch (_) {
+      return null;
+    }
+  }
 }

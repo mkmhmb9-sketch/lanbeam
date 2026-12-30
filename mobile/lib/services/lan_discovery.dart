@@ -8,17 +8,22 @@ class DiscoveredComputer {
     required this.ip,
     required this.port,
     required this.pinRequired,
+    this.deviceType = 'desktop',
+    this.scheme = 'http',
   });
 
   final String hostName;
   final String ip;
   final int port;
   final bool pinRequired;
+  final String deviceType;
+  final String scheme;
 
-  String get url => 'http://$ip:$port';
+  bool get isMobile => deviceType == 'mobile';
+  String get url => '$scheme://$ip:$port';
 }
 
-/// Discovers running LanBeam computers over Wi-Fi using instant UDP broadcast
+/// Discovers running LanBeam computers and phones over Wi-Fi using instant UDP broadcast
 /// (works on ANY TCP port in <100ms), falling back to /api/ping subnet scanning.
 class LanDiscoveryService {
   static const int discoveryUdpPort = 45876;
@@ -46,6 +51,8 @@ class LanDiscoveryService {
           ip: ip,
           port: (json['port'] as num?)?.toInt() ?? port,
           pinRequired: json['pin_required'] == true,
+          deviceType: (json['device_type'] ?? 'desktop').toString(),
+          scheme: (json['scheme'] ?? 'http').toString(),
         );
       }
     } catch (_) {
@@ -80,7 +87,7 @@ class LanDiscoveryService {
     return prefixes.toList();
   }
 
-  /// Phase 1: Instant UDP broadcast discovery (<100ms, discovers computers on ANY port).
+  /// Phase 1: Instant UDP broadcast discovery (<100ms, discovers computers & phones on ANY port).
   static Stream<DiscoveredComputer> discoverViaUdp({
     int udpPort = discoveryUdpPort,
     Duration listenDuration = const Duration(milliseconds: 900),
@@ -114,6 +121,8 @@ class LanDiscoveryService {
                     ip: ip,
                     port: port,
                     pinRequired: json['pin_required'] == true,
+                    deviceType: (json['device_type'] ?? 'desktop').toString(),
+                    scheme: (json['scheme'] ?? 'http').toString(),
                   ),
                 );
               }

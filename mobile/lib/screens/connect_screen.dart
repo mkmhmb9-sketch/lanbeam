@@ -10,6 +10,7 @@ import '../services/native_bridge.dart';
 import '../state/app_settings.dart';
 import '../widgets/lanbeam_logo.dart';
 import 'home_screen.dart';
+import 'host_screen.dart';
 import 'qr_scanner_screen.dart';
 
 class ConnectScreen extends StatefulWidget {
@@ -261,6 +262,24 @@ class _ConnectScreenState extends State<ConnectScreen> {
     }
   }
 
+  Future<void> _startHosting() async {
+    final shareToHost = _pendingShare;
+    if (shareToHost != null) {
+      setState(() => _pendingShare = null);
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => HostScreen(
+          settings: widget.settings,
+          initialShare: shareToHost,
+        ),
+      ),
+    );
+    if (mounted) {
+      _scanNearby();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -313,11 +332,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
                           child: Text(
                             _pendingShare!.files.isNotEmpty
                                 ? (vi
-                                    ? 'Sẵn sàng gửi ${_pendingShare!.files.length} tệp — hãy chọn máy tính bên dưới'
-                                    : 'Ready to beam ${_pendingShare!.files.length} file(s) — pick a computer below')
+                                    ? 'Sẵn sàng gửi ${_pendingShare!.files.length} tệp — chọn thiết bị bên dưới hoặc bấm Phát Wi-Fi'
+                                    : 'Ready to beam ${_pendingShare!.files.length} file(s) — pick a device below or tap Host Wi-Fi')
                                 : (vi
-                                    ? 'Sẵn sàng gửi văn bản đã chia sẻ — hãy chọn máy tính bên dưới'
-                                    : 'Ready to beam shared text — pick a computer below'),
+                                    ? 'Sẵn sàng gửi văn bản đã chia sẻ — chọn thiết bị bên dưới hoặc bấm Phát Wi-Fi'
+                                    : 'Ready to beam shared text — pick a device below or tap Host Wi-Fi'),
                             style: TextStyle(
                               fontWeight: FontWeight.w600,
                               fontSize: 13.5,
@@ -334,7 +353,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   ),
                 ],
                 Text(
-                  vi ? 'Kết nối với máy tính qua Wi-Fi' : 'Connect to Computer over Wi-Fi',
+                  vi ? 'Chia sẻ qua Wi-Fi giữa Máy tính & Điện thoại' : 'Share over Wi-Fi: PC & Phone-to-Phone',
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                         letterSpacing: -0.4,
@@ -343,35 +362,50 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 const SizedBox(height: 6),
                 Text(
                   vi
-                      ? 'Truyền ảnh, video, tài liệu và clipboard tốc độ cao hoàn toàn offline.'
-                      : 'Transfer photos, videos, files, and clipboard snippets completely offline.',
+                      ? 'Truyền ảnh, video, tài liệu và clipboard tốc độ cao giữa 2 điện thoại hoặc với máy tính — 100% offline.'
+                      : 'Transfer photos, videos, files, and clipboard between 2 phones or with a computer — 100% offline.',
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         color: cs.onSurfaceVariant,
                       ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 18),
 
-                // Primary QR Scan CTA
+                // Primary QR Scan CTA (Join a PC or another Phone)
                 FilledButton.icon(
                   onPressed: _connecting ? null : _scanQr,
                   style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(56),
+                    minimumSize: const Size.fromHeight(54),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   ),
                   icon: const Icon(Icons.qr_code_scanner_rounded, size: 22),
                   label: Text(
-                    vi ? 'Quét mã QR trên máy tính' : 'Scan Computer QR Code',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                    vi ? 'Quét mã QR để kết nối' : 'Scan QR Code to Join',
+                    style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                const SizedBox(height: 10),
+
+                // Phone-to-Phone Host Mode CTA
+                FilledButton.tonalIcon(
+                  onPressed: _connecting ? null : _startHosting,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  icon: const Icon(Icons.wifi_tethering_rounded, size: 22),
+                  label: Text(
+                    vi ? 'Phát Wi-Fi từ máy này (2 điện thoại)' : 'Host from This Phone (Phone-to-Phone)',
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                   ),
                 ),
 
                 const SizedBox(height: 22),
 
-                // Auto-discovered nearby computers on same Wi-Fi (UDP + HTTP fallback)
+                // Auto-discovered nearby computers & phones on same Wi-Fi (UDP + HTTP fallback)
                 Row(
                   children: [
                     Text(
-                      vi ? 'Máy tính trên cùng Wi-Fi' : 'Nearby on Wi-Fi',
+                      vi ? 'Thiết bị trên cùng Wi-Fi' : 'Nearby on Wi-Fi',
                       style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
                     ),
                     const Spacer(),
@@ -403,8 +437,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         Expanded(
                           child: Text(
                             _scanning
-                                ? (vi ? 'Đang dò tìm máy tính chạy LanBeam qua Wi-Fi...' : 'Searching for LanBeam computers on Wi-Fi...')
-                                : (vi ? 'Chưa thấy máy tính nào tự động. Hãy quét QR hoặc nhập IP bên dưới.' : 'No computers auto-detected. Scan QR or enter IP below.'),
+                                ? (vi ? 'Đang dò tìm máy tính & điện thoại chạy LanBeam...' : 'Searching for LanBeam computers & phones...')
+                                : (vi ? 'Chưa thấy thiết bị nào tự động. Hãy quét QR, bật Phát Wi-Fi hoặc nhập IP bên dưới.' : 'No devices auto-detected. Scan QR, start Host Mode, or enter IP below.'),
                             style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
                           ),
                         ),
@@ -424,11 +458,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         leading: CircleAvatar(
                           backgroundColor: cs.primaryContainer,
                           foregroundColor: cs.onPrimaryContainer,
-                          child: const Icon(Icons.computer_rounded, size: 20),
+                          child: Icon(
+                            device.isMobile ? Icons.smartphone_rounded : Icons.computer_rounded,
+                            size: 20,
+                          ),
                         ),
                         title: Text(device.hostName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
                         subtitle: Text(
-                          '${device.ip}:${device.port}${device.pinRequired ? " · PIN" : ""}',
+                          '${device.isMobile ? (vi ? "Điện thoại" : "Phone") : "PC"} · ${device.ip}:${device.port}${device.pinRequired ? " · PIN" : ""}',
                           style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                         ),
                         trailing: FilledButton.tonal(

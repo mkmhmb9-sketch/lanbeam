@@ -156,23 +156,13 @@ jobs:
           - **macOS**: Tải \`LanBeam-${TAG}-macOS.zip\` (đính kèm tự động ngay khi runner macOS hoàn tất).
           - **iPhone / iPad**: Quét mã QR trên màn hình máy tính bằng Camera (hỗ trợ lưu file hiện ngay trong ứng dụng Tệp/Files khi build iOS).
 
-          ### Nâng cấp & Vá lỗi toàn diện trong ${TAG}
-          - **Bảo mật chuẩn sản phẩm**:
-            - Chặn dò PIN qua \`GET /?pin=\` đồng bộ với giới hạn 5 lần sai/60s (\`HTTP 429\`).
-            - Chống Stored XSS trên \`/api/files/<id>/preview\` (\`Content-Security-Policy: sandbox\`, ép \`.html\`/\`.js\`/\`.xml\` thành \`text/plain\`, thêm \`Referrer-Policy: no-referrer\`).
-            - Hỗ trợ chế độ mã hóa **HTTPS/TLS** tùy chọn qua CLI (\`--https\`, \`--cert\`, \`--key\`) cho Wi-Fi công cộng.
-          - **Hiệu năng & Độ ổn định**:
-            - **Tải ZIP streaming không tốn ổ cứng tạm** (HTTP/1.1 \`Transfer-Encoding: chunked\`, không còn ghi file tạm GB ra ổ C).
-            - **Windows Clipboard chuẩn Unicode tiếng Việt** (dùng Win32 \`CF_UNICODETEXT\` API — không lỗi dấu tiếng Việt, không chớp cửa sổ CMD đen).
-            - Tự động dọn file tạm \`.lanbeam_tmp_*\` mồ côi khi khởi động, chống sập với symlink hỏng và đặt socket timeout chống treo thread.
-          - **Mobile Android & iOS**:
-            - Ký APK bằng **Release Keystore cố định** (nâng cấp đè các phiên bản về sau không cần gỡ app cũ).
-            - Sửa race condition **Android Share Sheet khi cold-start** với video lớn & dự phòng quyền lưu trữ Android 8–9.
-            - Sửa lỗi tự khóa PIN oan (chỉ gửi cookie phiên sau khi xác thực, không gửi lại header PIN ở thumbnail) & giảm ~98% RAM thumbnail ảnh (\`cacheWidth: 132\`).
-            - Đồng bộ tức thì sự kiện đổi PIN, đổi thư mục lưu và bật/tắt chế độ chỉ đọc (\`settings_updated\`) trên cả Web UI lẫn Mobile; hỗ trợ cầu nối \`openUrl\` / \`setKeepScreenOn\` / Files app trên iOS.
-          - **Trải nghiệm & An toàn dữ liệu**:
-            - Xác nhận trước khi xóa tệp / xóa hết văn bản trên cả Desktop, Web UI và Mobile.
-            - Web UI giới hạn 3 upload song song (tránh nghẽn SSE), Desktop hỗ trợ chọn nhiều file, placeholder ô tìm kiếm, chuột phải macOS và làm mới IP không giật giao diện.
+          ### Nâng cấp nổi bật trong ${TAG} — Chia sẻ trực tiếp giữa 2 điện thoại (Phone-to-Phone P2P)
+          - **Chế độ Phát Wi-Fi từ điện thoại (Host Mode)**: Bấm **"Phát Wi-Fi từ máy này (2 điện thoại)"** để biến điện thoại thành trạm phát LanBeam hoàn chỉnh (HTTP + SSE + UDP Discovery) — không cần máy tính làm trung gian.
+          - **Hoạt động cả khi không có Wi-Fi (Hotspot)**: Bật Điểm phát sóng cá nhân (Hotspot) trên 1 điện thoại, cho máy kia kết nối vào là gửi ảnh/video hàng GB trực tiếp với tốc độ Wi-Fi, 0 tốn 4G.
+          - **iPhone hoặc máy chưa cài app vẫn dùng được ngay**: Điện thoại phát tích hợp sẵn **mã QR chuẩn ISO/IEC 18004** và **Web UI di động** — chỉ cần mở Camera quét QR là gửi/nhận file & văn bản tức thì.
+          - **Chạy nền bền bỉ trên Android**: Tích hợp **Android Foreground Service (`dataSync`) + Wi-Fi Lock** giúp phiên phát không bị ngắt khi chuyển sang Thư viện ảnh hay tắt màn hình, kèm thanh tiến trình nhận tệp trực tiếp và tự động lưu vào Thư viện/Downloads công khai.
+          - **Tự động nhận diện Điện thoại vs Máy tính** qua UDP Broadcast (<100ms), hỗ trợ đầy đủ khóa PIN chống dò mật khẩu, chế độ Chỉ đọc, Share Sheet và ký APK bằng Release Key cố định để nâng cấp đè mượt mà.
+          - Bao gồm toàn bộ nâng cấp bảo mật & ổn định từ \`v1.3.0\` (chặn brute-force \`/?pin=\`, chống XSS preview, ZIP streaming chunked 0 file tạm, Windows Win32 Unicode clipboard, \`--https\`).
           EOF
           )
 

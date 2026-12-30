@@ -137,6 +137,37 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
 
+                "startHostService" -> {
+                    val title = call.argument<String>("title") ?: "LanBeam Wi-Fi Host"
+                    val text = call.argument<String>("text") ?: ""
+                    try {
+                        LanBeamHostService.start(this, title, text)
+                        result.success(true)
+                    } catch (_: Exception) {
+                        result.success(false)
+                    }
+                }
+
+                "stopHostService" -> {
+                    try {
+                        LanBeamHostService.stop(this)
+                    } catch (_: Exception) {
+                    }
+                    result.success(true)
+                }
+
+                "getDeviceName" -> {
+                    val manufacturer = Build.MANUFACTURER?.trim().orEmpty()
+                    val model = Build.MODEL?.trim().orEmpty()
+                    val label = when {
+                        model.isEmpty() -> "Android Phone"
+                        manufacturer.isNotEmpty() && !model.startsWith(manufacturer, ignoreCase = true) ->
+                            "${manufacturer.replaceFirstChar { it.uppercase() }} $model"
+                        else -> model
+                    }
+                    result.success(label)
+                }
+
                 else -> result.notImplemented()
             }
         }

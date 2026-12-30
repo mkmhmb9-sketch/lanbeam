@@ -81,7 +81,7 @@ class LanBeamClient {
       '$baseUrl/api/files/${Uri.encodeComponent(fileId)}/preview';
 
   void _applyAuthHeaders(HttpClientRequest req, {bool includePinFallback = true}) {
-    req.headers.set('User-Agent', 'LanBeamMobile/1.3 (${Platform.operatingSystem})');
+    req.headers.set('User-Agent', 'LanBeamMobile/1.4 (${Platform.operatingSystem})');
     if (_sessionCookie != null && _sessionCookie!.isNotEmpty) {
       req.headers.set('Cookie', _sessionCookie!);
     } else if (includePinFallback && pin != null && pin!.isNotEmpty) {

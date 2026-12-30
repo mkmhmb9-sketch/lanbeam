@@ -44,7 +44,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
-        title: Text(vi ? 'Quét mã QR máy tính' : 'Scan Computer QR'),
+        title: Text(vi ? 'Quét mã QR LanBeam' : 'Scan LanBeam QR'),
         actions: [
           IconButton(
             tooltip: vi ? 'Đèn flash' : 'Torch',
@@ -87,8 +87,8 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
               ),
               child: Text(
                 vi
-                    ? 'Hướng camera vào mã QR hiển thị trên LanBeam Desktop (cùng mạng Wi-Fi)'
-                    : 'Point camera at the QR code shown on LanBeam Desktop (same Wi-Fi)',
+                    ? 'Hướng camera vào mã QR trên máy tính hoặc điện thoại đang phát LanBeam'
+                    : 'Point camera at the QR code on a LanBeam computer or hosting phone',
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.white, fontSize: 13.5),
               ),
