@@ -207,6 +207,38 @@ class ServerIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(status, 403)
 
+    def test_ping_and_cached_static_assets(self) -> None:
+        import gzip as gzip_mod
+
+        with _RunningServer(pin="9999") as srv:
+            # /api/ping works without auth for Wi-Fi auto-discovery
+            status, _, body = srv.request("GET", "/api/ping")
+            self.assertEqual(status, 200)
+            ping = json.loads(body)
+            self.assertTrue(ping["ok"])
+            self.assertEqual(ping["app"], "LanBeam")
+            self.assertTrue(ping["pin_required"])
+
+            # Static CSS supports gzip + ETag 304
+            status, headers, gz_body = srv.request(
+                "GET",
+                "/static/styles.css",
+                headers={"Accept-Encoding": "gzip"},
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(headers.get("content-encoding"), "gzip")
+            self.assertIn("etag", headers)
+            decompressed = gzip_mod.decompress(gz_body)
+            self.assertIn(b"--bg-canvas", decompressed)
+
+            status304, _, empty_body = srv.request(
+                "GET",
+                "/static/styles.css",
+                headers={"If-None-Match": headers["etag"]},
+            )
+            self.assertEqual(status304, 304)
+            self.assertEqual(empty_body, b"")
+
 
 if __name__ == "__main__":
     unittest.main()

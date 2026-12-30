@@ -8,6 +8,7 @@ half-block terminal rendering.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 # (total_codewords, ec_per_block, g1_blocks, g1_data_cw, g2_blocks, g2_data_cw)
 # Error Correction Level M, Versions 1..10 (ISO/IEC 18004 Table 9)
@@ -453,6 +454,7 @@ def _place_codewords(
         going_up = not going_up
 
 
+@lru_cache(maxsize=64)
 def generate_qr(text: str) -> QRCode:
     """Generate a scannable ISO/IEC 18004 QR Code (ECC-M) for UTF-8 `text`."""
     payload = text.encode("utf-8")

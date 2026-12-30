@@ -15,7 +15,8 @@ from typing import Any, BinaryIO
 
 from .security import resolve_safe_path, sanitize_filename, secure_delete_temp, unique_path
 
-CHUNK_SIZE = 64 * 1024
+CHUNK_SIZE = 256 * 1024
+ASYNC_HASH_THRESHOLD = 4 * 1024 * 1024
 MAX_TEXT_SNIPPETS = 200
 MAX_TEXT_LENGTH = 50_000
 
@@ -125,23 +126,44 @@ class ShareStore:
                 digest.update(chunk)
         return digest.hexdigest()
 
+    def _schedule_background_hash(self, record: SharedFile) -> None:
+        def _worker() -> None:
+            try:
+                digest = self._compute_sha256(record.path)
+            except OSError:
+                return
+            with self._lock:
+                current = self._files.get(record.id)
+                if current is None:
+                    return
+                current.sha256 = digest
+                snapshot = current.to_dict()
+            self.broadcast("file_updated", snapshot)
+
+        threading.Thread(target=_worker, daemon=True, name=f"lanbeam-hash-{record.id}").start()
+
     def _make_record(self, path: Path, sender: str, managed: bool, sha256: str | None = None) -> SharedFile:
         stat = path.stat()
         mime_type, _ = mimetypes.guess_type(path.name)
         mime_type = mime_type or "application/octet-stream"
         category = _guess_category(mime_type, path.name)
-        return SharedFile(
+        defer_hash = sha256 is None and stat.st_size > ASYNC_HASH_THRESHOLD
+        computed_hash = "" if defer_hash else (sha256 if sha256 is not None else self._compute_sha256(path))
+        record = SharedFile(
             id=uuid.uuid4().hex[:12],
             name=path.name,
             path=path,
             size=stat.st_size,
             mime_type=mime_type,
             category=category,
-            sha256=sha256 if sha256 is not None else self._compute_sha256(path),
+            sha256=computed_hash,
             sender=sender,
             created_at=stat.st_mtime,
             managed=managed,
         )
+        if defer_hash:
+            self._schedule_background_hash(record)
+        return record
 
     def _load_existing_directory(self) -> None:
         """Index pre-existing regular files in storage_dir at startup."""

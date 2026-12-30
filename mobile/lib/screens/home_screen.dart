@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/lanbeam_models.dart';
@@ -35,15 +35,20 @@ class _HomeScreenState extends State<HomeScreen> {
   int _tabIndex = 0;
   bool _loading = true;
   bool _sseConnected = false;
+  bool _disposed = false;
   List<SharedFileItem> _files = [];
   List<TextSnippetItem> _texts = [];
   String _search = '';
+  String _categoryFilter = 'all';
 
   String? _activeTransferLabel;
+  String? _activeTransferSpeed;
   double? _activeTransferProgress;
 
   final _textCtrl = TextEditingController();
   StreamSubscription<SseEvent>? _sseSub;
+  Timer? _reconnectTimer;
+  int _reconnectAttempt = 0;
 
   @override
   void initState() {
@@ -54,6 +59,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _disposed = true;
+    _reconnectTimer?.cancel();
     _sseSub?.cancel();
     _textCtrl.dispose();
     widget.client.close();
@@ -92,6 +99,16 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  void _scheduleReconnect() {
+    if (_disposed) return;
+    _reconnectTimer?.cancel();
+    final delaySec = (_reconnectAttempt + 1).clamp(1, 8) * 2;
+    _reconnectAttempt++;
+    _reconnectTimer = Timer(Duration(seconds: delaySec), () {
+      if (!_disposed) _subscribeEvents();
+    });
+  }
+
   void _subscribeEvents() {
     _sseSub?.cancel();
     _sseSub = widget.client.connectEvents().listen(
@@ -100,11 +117,15 @@ class _HomeScreenState extends State<HomeScreen> {
         setState(() {
           if (ev.event == 'connected') {
             _sseConnected = true;
+            _reconnectAttempt = 0;
           } else if (ev.event == 'file_added') {
             final item = SharedFileItem.fromJson(ev.data);
             if (!_files.any((f) => f.id == item.id)) {
               _files = [item, ..._files];
             }
+          } else if (ev.event == 'file_updated') {
+            final updated = SharedFileItem.fromJson(ev.data);
+            _files = _files.map((f) => f.id == updated.id ? updated : f).toList();
           } else if (ev.event == 'file_deleted') {
             final id = ev.data['id']?.toString();
             _files = _files.where((f) => f.id != id).toList();
@@ -121,9 +142,11 @@ class _HomeScreenState extends State<HomeScreen> {
       },
       onError: (_) {
         if (mounted) setState(() => _sseConnected = false);
+        _scheduleReconnect();
       },
       onDone: () {
         if (mounted) setState(() => _sseConnected = false);
+        _scheduleReconnect();
       },
     );
   }
@@ -136,8 +159,10 @@ class _HomeScreenState extends State<HomeScreen> {
     for (final pf in picked.files) {
       if (pf.path == null) continue;
       final file = File(pf.path!);
+      final watch = Stopwatch()..start();
       setState(() {
-        _activeTransferLabel = '${vi ? "Đang gửi" : "Sending"} ${pf.name}...';
+        _activeTransferLabel = '${vi ? "Đang gửi" : "Sending"} ${pf.name}';
+        _activeTransferSpeed = '0%';
         _activeTransferProgress = 0;
       });
       try {
@@ -146,7 +171,13 @@ class _HomeScreenState extends State<HomeScreen> {
           customName: pf.name,
           onProgress: (sent, total) {
             if (mounted && total > 0) {
-              setState(() => _activeTransferProgress = sent / total);
+              final secs = (watch.elapsedMilliseconds / 1000).clamp(0.1, 99999);
+              final bps = (sent / secs).round();
+              final pct = ((sent / total) * 100).round().clamp(0, 100);
+              setState(() {
+                _activeTransferProgress = sent / total;
+                _activeTransferSpeed = '$pct% · ${formatFileBytes(bps)}/s';
+              });
             }
           },
         );
@@ -161,6 +192,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) {
       setState(() {
         _activeTransferLabel = null;
+        _activeTransferSpeed = null;
         _activeTransferProgress = null;
       });
       _toast(vi ? 'Đã gửi xong tệp sang máy tính!' : 'Files sent to computer!');
@@ -180,8 +212,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _downloadFile(SharedFileItem item) async {
     final vi = widget.isVietnamese;
+    final watch = Stopwatch()..start();
     setState(() {
-      _activeTransferLabel = '${vi ? "Đang tải" : "Downloading"} ${item.name}...';
+      _activeTransferLabel = '${vi ? "Đang tải" : "Downloading"} ${item.name}';
+      _activeTransferSpeed = '0%';
       _activeTransferProgress = 0;
     });
     try {
@@ -191,7 +225,13 @@ class _HomeScreenState extends State<HomeScreen> {
         dir,
         onProgress: (received, total) {
           if (mounted && total > 0) {
-            setState(() => _activeTransferProgress = received / total);
+            final secs = (watch.elapsedMilliseconds / 1000).clamp(0.1, 99999);
+            final bps = (received / secs).round();
+            final pct = ((received / total) * 100).round().clamp(0, 100);
+            setState(() {
+              _activeTransferProgress = received / total;
+              _activeTransferSpeed = '$pct% · ${formatFileBytes(bps)}/s';
+            });
           }
         },
       );
@@ -204,10 +244,50 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) {
         setState(() {
           _activeTransferLabel = null;
+          _activeTransferSpeed = null;
           _activeTransferProgress = null;
         });
       }
     }
+  }
+
+  void _openImagePreview(SharedFileItem item) {
+    final vi = widget.isVietnamese;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(
+            backgroundColor: Colors.black,
+            foregroundColor: Colors.white,
+            title: Text(item.name, overflow: TextOverflow.ellipsis),
+            actions: [
+              IconButton(
+                tooltip: vi ? 'Tải về máy' : 'Download',
+                icon: const Icon(Icons.download_rounded),
+                onPressed: () => _downloadFile(item),
+              ),
+            ],
+          ),
+          body: Center(
+            child: InteractiveViewer(
+              minScale: 0.7,
+              maxScale: 4.5,
+              child: Image.network(
+                widget.client.previewUrl(item.id),
+                headers: widget.client.authHeaders,
+                fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => const Icon(
+                  Icons.broken_image_outlined,
+                  color: Colors.white54,
+                  size: 48,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _deleteFile(SharedFileItem item) async {
@@ -221,18 +301,30 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _sendText() async {
-    final content = _textCtrl.text.trim();
+  Future<void> _sendText([String? overrideText]) async {
+    final content = (overrideText ?? _textCtrl.text).trim();
     if (content.isEmpty) return;
     try {
       final snippet = await widget.client.sendText(content);
-      _textCtrl.clear();
+      if (overrideText == null) _textCtrl.clear();
       if (mounted && !_texts.any((x) => x.id == snippet.id)) {
         setState(() => _texts = [snippet, ..._texts]);
       }
     } catch (err) {
       _toast(err.toString(), isError: true);
     }
+  }
+
+  Future<void> _pasteAndSendClipboard() async {
+    final vi = widget.isVietnamese;
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim() ?? '';
+    if (text.isEmpty) {
+      _toast(vi ? 'Clipboard đang trống.' : 'Clipboard is empty.');
+      return;
+    }
+    await _sendText(text);
+    _toast(vi ? 'Đã gửi nội dung clipboard!' : 'Clipboard beamed!');
   }
 
   Future<void> _deleteText(TextSnippetItem item) async {
@@ -244,6 +336,14 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (err) {
       _toast(err.toString(), isError: true);
     }
+  }
+
+  bool _matchesCategory(SharedFileItem f) {
+    if (_categoryFilter == 'all') return true;
+    if (_categoryFilter == 'image') return f.category == 'image';
+    if (_categoryFilter == 'video') return f.category == 'video' || f.category == 'audio';
+    if (_categoryFilter == 'docs') return f.category == 'pdf' || f.category == 'text';
+    return !['image', 'video', 'audio', 'pdf', 'text'].contains(f.category);
   }
 
   IconData _categoryIcon(String category) {
@@ -271,11 +371,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final cs = Theme.of(context).colorScheme;
     final readOnly = widget.initialInfo.readOnly;
 
-    final filteredFiles = _search.isEmpty
-        ? _files
-        : _files
-            .where((f) => f.name.toLowerCase().contains(_search.toLowerCase()))
-            .toList();
+    final filteredFiles = _files.where((f) {
+      if (!_matchesCategory(f)) return false;
+      if (_search.isEmpty) return true;
+      return f.name.toLowerCase().contains(_search.toLowerCase());
+    }).toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -327,16 +427,37 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    _activeTransferLabel!,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: cs.onPrimaryContainer,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _activeTransferLabel!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: cs.onPrimaryContainer,
+                          ),
+                        ),
+                      ),
+                      if (_activeTransferSpeed != null)
+                        Text(
+                          _activeTransferSpeed!,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.w600,
+                            color: cs.onPrimaryContainer,
+                          ),
+                        ),
+                    ],
                   ),
                   const SizedBox(height: 6),
-                  LinearProgressIndicator(value: _activeTransferProgress),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: LinearProgressIndicator(value: _activeTransferProgress, minHeight: 5),
+                  ),
                 ],
               ),
             ),
@@ -381,12 +502,20 @@ class _HomeScreenState extends State<HomeScreen> {
     bool vi,
     ColorScheme cs,
   ) {
+    final filterChips = <(String, String)>[
+      ('all', vi ? 'Tất cả' : 'All'),
+      ('image', vi ? 'Ảnh' : 'Images'),
+      ('video', 'Video'),
+      ('docs', vi ? 'Tài liệu' : 'Docs'),
+      ('other', vi ? 'Khác' : 'Other'),
+    ];
+
     return RefreshIndicator(
       onRefresh: _refreshAll,
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
             child: TextField(
               onChanged: (v) => setState(() => _search = v),
               decoration: InputDecoration(
@@ -397,6 +526,24 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ),
+          if (_files.isNotEmpty)
+            SizedBox(
+              height: 44,
+              child: ListView.separated(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                scrollDirection: Axis.horizontal,
+                itemCount: filterChips.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 6),
+                itemBuilder: (_, idx) {
+                  final (key, label) = filterChips[idx];
+                  return ChoiceChip(
+                    label: Text(label, style: const TextStyle(fontSize: 12.5)),
+                    selected: _categoryFilter == key,
+                    onSelected: (_) => setState(() => _categoryFilter = key),
+                  );
+                },
+              ),
+            ),
           Expanded(
             child: files.isEmpty
                 ? ListView(
@@ -410,12 +557,15 @@ class _HomeScreenState extends State<HomeScreen> {
                         style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
                       ),
                       const SizedBox(height: 4),
-                      Text(
-                        vi
-                            ? 'Nhấn "Gửi tệp" để chuyển ảnh, video hoặc tài liệu sang máy tính.'
-                            : 'Tap "Send Files" to transfer photos, videos, or documents to your PC.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 32),
+                        child: Text(
+                          vi
+                              ? 'Nhấn "Gửi tệp" để chuyển ảnh, video hoặc tài liệu sang máy tính.'
+                              : 'Tap "Send Files" to transfer photos, videos, or documents to your PC.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
+                        ),
                       ),
                     ],
                   )
@@ -425,6 +575,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (_, idx) {
                       final f = files[idx];
+                      final isImage = f.category == 'image';
                       return Card(
                         elevation: 0,
                         shape: RoundedRectangleBorder(
@@ -432,11 +583,28 @@ class _HomeScreenState extends State<HomeScreen> {
                           side: BorderSide(color: cs.outlineVariant),
                         ),
                         child: ListTile(
-                          leading: CircleAvatar(
-                            backgroundColor: cs.primaryContainer,
-                            foregroundColor: cs.onPrimaryContainer,
-                            child: Icon(_categoryIcon(f.category), size: 20),
-                          ),
+                          onTap: isImage ? () => _openImagePreview(f) : null,
+                          leading: isImage
+                              ? ClipRRect(
+                                  borderRadius: BorderRadius.circular(9),
+                                  child: Image.network(
+                                    widget.client.previewUrl(f.id),
+                                    headers: widget.client.authHeaders,
+                                    width: 44,
+                                    height: 44,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => CircleAvatar(
+                                      backgroundColor: cs.primaryContainer,
+                                      foregroundColor: cs.onPrimaryContainer,
+                                      child: Icon(_categoryIcon(f.category), size: 20),
+                                    ),
+                                  ),
+                                )
+                              : CircleAvatar(
+                                  backgroundColor: cs.primaryContainer,
+                                  foregroundColor: cs.onPrimaryContainer,
+                                  child: Icon(_categoryIcon(f.category), size: 20),
+                                ),
                           title: Text(
                             f.name,
                             maxLines: 1,
@@ -478,26 +646,39 @@ class _HomeScreenState extends State<HomeScreen> {
       children: [
         if (!readOnly)
           Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+            child: Column(
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _textCtrl,
-                    minLines: 1,
-                    maxLines: 3,
-                    decoration: InputDecoration(
-                      hintText: vi
-                          ? 'Gửi link, ghi chú hoặc mã OTP sang máy tính...'
-                          : 'Send link, note, or OTP to computer...',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _textCtrl,
+                        minLines: 1,
+                        maxLines: 3,
+                        decoration: InputDecoration(
+                          hintText: vi
+                              ? 'Gửi link, ghi chú hoặc mã OTP sang máy tính...'
+                              : 'Send link, note, or OTP to computer...',
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    IconButton.filled(
+                      onPressed: _sendText,
+                      icon: const Icon(Icons.send_rounded),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                IconButton.filled(
-                  onPressed: _sendText,
-                  icon: const Icon(Icons.send_rounded),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: ActionChip(
+                    avatar: const Icon(Icons.content_paste_go_rounded, size: 16),
+                    label: Text(vi ? 'Dán & Gửi Clipboard ngay' : 'Paste & Beam Clipboard'),
+                    onPressed: _pasteAndSendClipboard,
+                  ),
                 ),
               ],
             ),

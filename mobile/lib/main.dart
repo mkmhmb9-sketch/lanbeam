@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'screens/connect_screen.dart';
 
@@ -15,10 +16,47 @@ class LanBeamMobileApp extends StatefulWidget {
 }
 
 class _LanBeamMobileAppState extends State<LanBeamMobileApp> {
+  static const _prefLang = 'lanbeam_pref_vi';
+  static const _prefDark = 'lanbeam_pref_dark';
+  static const _brandBlue = Color(0xFF1B5FE6);
+
   bool _isVietnamese = true;
   bool _isDark = false;
 
-  static const _brandBlue = Color(0xFF1B5FE6);
+  @override
+  void initState() {
+    super.initState();
+    _loadPrefs();
+  }
+
+  Future<void> _loadPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      setState(() {
+        _isVietnamese = prefs.getBool(_prefLang) ?? true;
+        _isDark = prefs.getBool(_prefDark) ?? false;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _toggleLanguage() async {
+    final next = !_isVietnamese;
+    setState(() => _isVietnamese = next);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefLang, next);
+    } catch (_) {}
+  }
+
+  Future<void> _toggleTheme() async {
+    final next = !_isDark;
+    setState(() => _isDark = next);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefDark, next);
+    } catch (_) {}
+  }
 
   ThemeData _buildTheme(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
@@ -27,6 +65,7 @@ class _LanBeamMobileAppState extends State<LanBeamMobileApp> {
       brightness: brightness,
       primary: isDark ? const Color(0xFF4F8BFF) : _brandBlue,
       surface: isDark ? const Color(0xFF181A1F) : const Color(0xFFFFFFFF),
+      outlineVariant: isDark ? const Color(0xFF2B2F39) : const Color(0xFFE3E3DC),
     );
     return ThemeData(
       useMaterial3: true,
@@ -36,6 +75,10 @@ class _LanBeamMobileAppState extends State<LanBeamMobileApp> {
         backgroundColor: isDark ? const Color(0xFF181A1F) : const Color(0xFFFFFFFF),
         surfaceTintColor: Colors.transparent,
         elevation: 0,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: isDark ? const Color(0xFF181A1F) : const Color(0xFFFFFFFF),
+        surfaceTintColor: Colors.transparent,
       ),
     );
   }
@@ -50,9 +93,9 @@ class _LanBeamMobileAppState extends State<LanBeamMobileApp> {
       darkTheme: _buildTheme(Brightness.dark),
       home: ConnectScreen(
         isVietnamese: _isVietnamese,
-        onToggleLanguage: () => setState(() => _isVietnamese = !_isVietnamese),
+        onToggleLanguage: _toggleLanguage,
         isDark: _isDark,
-        onToggleTheme: () => setState(() => _isDark = !_isDark),
+        onToggleTheme: _toggleTheme,
       ),
     );
   }

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lanbeam_mobile/main.dart';
 import 'package:lanbeam_mobile/models/lanbeam_models.dart';
+import 'package:lanbeam_mobile/services/lan_discovery.dart';
 import 'package:lanbeam_mobile/services/lanbeam_client.dart';
 
 void main() {
@@ -39,6 +40,20 @@ void main() {
       final uploadedBytes = <String, List<int>>{};
 
       server.listen((HttpRequest req) async {
+        if (req.uri.path == '/api/ping') {
+          req.response
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({
+              'ok': true,
+              'app': 'LanBeam',
+              'version': '1.0.0',
+              'host_name': 'TestPC',
+              'port': server.port,
+              'pin_required': true,
+            }));
+          await req.response.close();
+          return;
+        }
         if (req.uri.path == '/api/info') {
           req.response
             ..headers.contentType = ContentType.json
@@ -105,6 +120,11 @@ void main() {
       final tmpDir = await Directory.systemTemp.createTemp('lanbeam_mobile_test_');
       final client = LanBeamClient(baseUrl: 'http://127.0.0.1:${server.port}');
       try {
+        final discovered = await LanDiscoveryService.probeHost('127.0.0.1', port: server.port);
+        expect(discovered, isNotNull);
+        expect(discovered!.hostName, 'TestPC');
+        expect(discovered.pinRequired, isTrue);
+
         final info = await client.fetchInfo();
         expect(info.hostName, 'TestPC');
 

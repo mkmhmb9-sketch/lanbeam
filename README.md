@@ -9,15 +9,14 @@
 ## Bộ ứng dụng bao gồm
 
 1. **LanBeam Desktop App** (`lanbeam/gui.py`, `lanbeam_app.py`) — Cửa sổ phần mềm máy tính trực quan (Windows / macOS / Linux, dùng Tkinter có sẵn — **0 thư viện phụ thuộc**):
-   - Tự phát Wi-Fi cục bộ và hiển thị **mã QR trực tiếp trên cửa sổ ứng dụng**.
-   - Nút thêm tệp / thư mục chia sẻ, mở nhanh tệp hoặc thư mục nhận, gửi văn bản sang điện thoại, bật khóa **mã PIN**, chế độ **chỉ đọc**, tự chép văn bản vào clipboard.
+   - Hỗ trợ **HiDPI** sắc nét, chuyển đổi **Sáng / Tối** và **Tiếng Việt / English**, tìm kiếm tệp tức thì, menu chuột phải và phím tắt (`Ctrl+O`, `F5`, `Delete`).
+   - Hiển thị **mã QR trực tiếp trên cửa sổ**, nút **Gửi Clipboard** 1 chạm, thêm tệp/thư mục không giật lag (băm SHA-256 chạy nền), khóa **mã PIN**, chế độ **chỉ đọc**.
    - Kèm script nhấp đúp ([LanBeam-Windows.bat](launchers/LanBeam-Windows.bat), [LanBeam-macOS.command](launchers/LanBeam-macOS.command)) và GitHub Actions tự đóng gói thành `.exe` / `.app`.
 2. **LanBeam Mobile App** (`mobile/`) — Ứng dụng điện thoại gốc viết bằng **Flutter (Android & iOS)**:
-   - Tích hợp sẵn **camera quét mã QR** (`mobile_scanner`) để ghép nối với máy tính chỉ trong 1 giây.
-   - Chọn & gửi nhiều ảnh, video, tệp lớn từ điện thoại sang máy tính với thanh tiến độ trực tiếp (streaming).
-   - Tải tệp từ máy tính về bộ nhớ điện thoại, đồng bộ văn bản/link/OTP theo thời gian thực qua **SSE**, hỗ trợ **Tiếng Việt / English** và **Sáng / Tối**.
+   - **Tự động quét tìm máy tính trên cùng Wi-Fi** (LAN Radar qua `/api/ping`) để kết nối chỉ bằng 1 chạm — bên cạnh **camera quét mã QR** (`mobile_scanner`).
+   - Xem **ảnh thu nhỏ (thumbnail)** & phóng to ảnh trực tiếp trong app, lọc theo danh mục (*Ảnh / Video / Tài liệu*), gửi/tải nhiều tệp kèm tốc độ thực (`MB/s`), nút **Dán & Gửi Clipboard** 1 chạm và tự động kết nối lại SSE.
 3. **Chế độ quét QR không cần cài app (PWA + CLI)** (`lanbeam.py`):
-   - Khách hoặc điện thoại chưa cài app chỉ cần mở camera quét QR là gửi/nhận file ngay (và có thể bấm *Thêm vào màn hình chính* như PWA).
+   - Tối ưu tốc độ truyền với khối 256 KB, nén Gzip + ETag cache, hỗ trợ **dán ảnh chụp màn hình trực tiếp (`Ctrl+V`)**, hủy tải lên giữa chừng, lọc danh mục và xem ảnh thumbnail ngay trên trình duyệt.
 
 ---
 

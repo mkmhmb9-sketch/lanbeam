@@ -31,6 +31,15 @@ class LanBeamClient {
   String? _sessionCookie;
   late final HttpClient _http;
 
+  Map<String, String> get authHeaders => {
+        if (_sessionCookie != null && _sessionCookie!.isNotEmpty)
+          'Cookie': _sessionCookie!,
+        if (pin != null && pin!.isNotEmpty) 'X-LanBeam-Pin': pin!,
+      };
+
+  String previewUrl(String fileId) =>
+      '$baseUrl/api/files/${Uri.encodeComponent(fileId)}/preview';
+
   void _applyAuthHeaders(HttpClientRequest req) {
     req.headers.set('User-Agent', 'LanBeamMobile/1.0 (${Platform.operatingSystem})');
     if (_sessionCookie != null && _sessionCookie!.isNotEmpty) {

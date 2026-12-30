@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 import mimetypes
 import queue
@@ -206,6 +208,18 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
         if path.startswith("/static/"):
             self._handle_static(path[len("/static/") :])
             return
+        if path == "/api/ping":
+            self._send_json(
+                {
+                    "ok": True,
+                    "app": __app_name__,
+                    "version": __version__,
+                    "host_name": self.server.host_name,
+                    "port": self.server.config.port,
+                    "pin_required": self.server.auth.enabled,
+                }
+            )
+            return
         if path == "/api/info":
             self._handle_info()
             return
@@ -293,6 +307,23 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
 
     # --- Handlers ------------------------------------------------------------
 
+    def _send_cached_asset(self, raw_bytes: bytes, content_type: str, cache_control: str = "no-cache") -> None:
+        etag = f'"{hashlib.sha256(raw_bytes).hexdigest()[:16]}"'
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(HTTPStatus.NOT_MODIFIED)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache_control)
+            self.end_headers()
+            return
+
+        accept_enc = self.headers.get("Accept-Encoding", "")
+        headers: dict[str, str] = {"ETag": etag, "Vary": "Accept-Encoding"}
+        body = raw_bytes
+        if "gzip" in accept_enc and len(raw_bytes) >= 512:
+            body = gzip.compress(raw_bytes, compresslevel=5)
+            headers["Content-Encoding"] = "gzip"
+        self._send_bytes(body, content_type, cache_control=cache_control, extra_headers=headers)
+
     def _handle_index(self, query: dict[str, list[str]]) -> None:
         # Support seamless QR one-tap login via /?pin=XXXX -> Set-Cookie + 302 redirect to /
         pin_vals = query.get("pin")
@@ -309,7 +340,7 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
             return
 
         index_path = STATIC_DIR / "index.html"
-        self._send_bytes(index_path.read_bytes(), "text/html; charset=utf-8", cache_control="no-cache")
+        self._send_cached_asset(index_path.read_bytes(), "text/html; charset=utf-8", cache_control="no-cache")
 
     def _handle_static(self, rel_name: str) -> None:
         if "/" in rel_name or "\\" in rel_name or rel_name.startswith("."):
@@ -325,10 +356,12 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
             return
         mime, _ = mimetypes.guess_type(file_path.name)
+        if file_path.suffix == ".webmanifest":
+            mime = "application/manifest+json"
         content_type = mime or "application/octet-stream"
-        if content_type.startswith("text/") or content_type.endswith("javascript"):
+        if content_type.startswith("text/") or content_type.endswith(("javascript", "json", "svg+xml")):
             content_type += "; charset=utf-8"
-        self._send_bytes(file_path.read_bytes(), content_type, cache_control="no-cache")
+        self._send_cached_asset(file_path.read_bytes(), content_type, cache_control="public, max-age=300")
 
     def _handle_info(self) -> None:
         authed = self._is_authenticated()

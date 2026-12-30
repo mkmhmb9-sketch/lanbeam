@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/lanbeam_models.dart';
+import '../services/lan_discovery.dart';
 import '../services/lanbeam_client.dart';
+import '../widgets/lanbeam_logo.dart';
 import 'home_screen.dart';
 import 'qr_scanner_screen.dart';
 
@@ -30,6 +34,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
   final _urlCtrl = TextEditingController();
   final _pinCtrl = TextEditingController();
   List<String> _recentUrls = [];
+  final List<DiscoveredComputer> _nearby = [];
+  StreamSubscription<DiscoveredComputer>? _scanSub;
+  bool _scanning = false;
   bool _connecting = false;
   String? _error;
 
@@ -37,10 +44,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
   void initState() {
     super.initState();
     _loadRecent();
+    _scanNearby();
   }
 
   @override
   void dispose() {
+    _scanSub?.cancel();
     _urlCtrl.dispose();
     _pinCtrl.dispose();
     super.dispose();
@@ -72,6 +81,39 @@ class _ConnectScreenState extends State<ConnectScreen> {
     } catch (_) {}
   }
 
+  Future<void> _removeRecent(String url) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final updated = _recentUrls.where((u) => u != url).toList();
+      await prefs.setStringList(_recentKey, updated);
+      if (mounted) {
+        setState(() => _recentUrls = updated);
+      }
+    } catch (_) {}
+  }
+
+  void _scanNearby() {
+    _scanSub?.cancel();
+    setState(() {
+      _nearby.clear();
+      _scanning = true;
+    });
+    _scanSub = LanDiscoveryService.discover().listen(
+      (device) {
+        if (!mounted) return;
+        if (!_nearby.any((d) => d.url == device.url)) {
+          setState(() => _nearby.add(device));
+        }
+      },
+      onDone: () {
+        if (mounted) setState(() => _scanning = false);
+      },
+      onError: (_) {
+        if (mounted) setState(() => _scanning = false);
+      },
+    );
+  }
+
   Future<void> _scanQr() async {
     final scanned = await Navigator.of(context).push<String>(
       MaterialPageRoute(
@@ -95,6 +137,47 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _pinCtrl.text = parsed.pin!;
     }
     await _connect(parsed.baseUrl, pin: parsed.pin);
+  }
+
+  Future<String?> _promptPinDialog(String hostName) async {
+    final vi = widget.isVietnamese;
+    final ctrl = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(vi ? 'Nhập mã PIN ($hostName)' : 'Enter PIN ($hostName)'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          obscureText: true,
+          decoration: const InputDecoration(
+            hintText: '••••',
+            border: OutlineInputBorder(),
+          ),
+          onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(null),
+            child: Text(vi ? 'Hủy' : 'Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: Text(vi ? 'Kết nối' : 'Connect'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _connectDiscovered(DiscoveredComputer device) async {
+    String? pin;
+    if (device.pinRequired) {
+      pin = await _promptPinDialog(device.hostName);
+      if (pin == null || pin.isEmpty) return;
+    }
+    await _connect(device.url, pin: pin);
   }
 
   Future<void> _connect(String rawUrl, {String? pin}) async {
@@ -126,12 +209,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
         if (effectivePin.isEmpty) {
           client.close();
           if (mounted) {
-            setState(() {
-              _connecting = false;
-              _error = vi
-                  ? 'Máy tính này yêu cầu mã PIN. Hãy nhập PIN rồi thử lại.'
-                  : 'This computer requires a PIN. Enter the PIN and retry.';
-            });
+            setState(() => _connecting = false);
+            final entered = await _promptPinDialog(info.hostName);
+            if (entered != null && entered.isNotEmpty) {
+              await _connect(parsed.baseUrl, pin: entered);
+            }
           }
           return;
         }
@@ -180,9 +262,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
       appBar: AppBar(
         title: const Row(
           children: [
-            Icon(Icons.wifi_tethering_rounded, size: 22),
-            SizedBox(width: 8),
-            Text('LanBeam', style: TextStyle(fontWeight: FontWeight.w700)),
+            LanBeamLogo(size: 30),
+            SizedBox(width: 10),
+            Text('LanBeam', style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: -0.3)),
           ],
         ),
         actions: [
@@ -201,9 +283,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
       ),
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 32),
           children: [
-            const SizedBox(height: 8),
             Text(
               vi ? 'Kết nối với máy tính qua Wi-Fi' : 'Connect to Computer over Wi-Fi',
               style: Theme.of(context).textTheme.headlineSmall?.copyWith(
@@ -214,13 +295,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
             const SizedBox(height: 6),
             Text(
               vi
-                  ? 'Gửi ảnh, video, tệp lớn và đồng bộ văn bản tốc độ cao hoàn toàn offline.'
+                  ? 'Truyền ảnh, video, tài liệu và clipboard tốc độ cao hoàn toàn offline.'
                   : 'Transfer photos, videos, files, and clipboard snippets completely offline.',
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: cs.onSurfaceVariant,
                   ),
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 20),
 
             // Primary QR Scan CTA
             FilledButton.icon(
@@ -236,24 +317,84 @@ class _ConnectScreenState extends State<ConnectScreen> {
               ),
             ),
 
-            const SizedBox(height: 24),
+            const SizedBox(height: 22),
+
+            // Auto-discovered nearby computers on same Wi-Fi
             Row(
               children: [
-                const Expanded(child: Divider()),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Text(
-                    vi ? 'Hoặc nhập địa chỉ thủ công' : 'Or enter address manually',
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                          color: cs.onSurfaceVariant,
-                        ),
-                  ),
+                Text(
+                  vi ? 'Máy tính trên cùng Wi-Fi' : 'Nearby on Wi-Fi',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
                 ),
-                const Expanded(child: Divider()),
+                const Spacer(),
+                TextButton.icon(
+                  onPressed: _scanning ? null : _scanNearby,
+                  icon: _scanning
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.radar_rounded, size: 17),
+                  label: Text(_scanning ? (vi ? 'Đang quét...' : 'Scanning...') : (vi ? 'Quét lại' : 'Rescan')),
+                ),
               ],
             ),
-            const SizedBox(height: 18),
+            if (_nearby.isEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: cs.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: cs.outlineVariant),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.wifi_find_rounded, size: 20, color: cs.onSurfaceVariant),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _scanning
+                            ? (vi ? 'Đang tìm máy tính chạy LanBeam quanh đây...' : 'Searching for computers running LanBeam...')
+                            : (vi ? 'Chưa thấy máy tính nào tự động. Hãy quét QR hoặc nhập IP bên dưới.' : 'No computers auto-detected. Scan QR or enter IP below.'),
+                        style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              ..._nearby.map(
+                (device) => Card(
+                  elevation: 0,
+                  margin: const EdgeInsets.only(bottom: 8),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: BorderSide(color: cs.primary.withValues(alpha: 0.4)),
+                  ),
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: cs.primaryContainer,
+                      foregroundColor: cs.onPrimaryContainer,
+                      child: const Icon(Icons.computer_rounded, size: 20),
+                    ),
+                    title: Text(device.hostName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+                    subtitle: Text(
+                      '${device.ip}:${device.port}${device.pinRequired ? " · PIN" : ""}',
+                      style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                    ),
+                    trailing: FilledButton.tonal(
+                      onPressed: _connecting ? null : () => _connectDiscovered(device),
+                      child: Text(vi ? 'Kết nối' : 'Join'),
+                    ),
+                    onTap: _connecting ? null : () => _connectDiscovered(device),
+                  ),
+                ),
+              ),
 
+            const SizedBox(height: 20),
+
+            // Manual connection card
             Card(
               elevation: 0,
               shape: RoundedRectangleBorder(
@@ -265,16 +406,19 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    Text(
+                      vi ? 'Nhập địa chỉ thủ công' : 'Manual Address',
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 12),
                     TextField(
                       controller: _urlCtrl,
                       keyboardType: TextInputType.url,
                       decoration: InputDecoration(
                         labelText: vi ? 'Địa chỉ LAN máy tính' : 'Computer LAN URL',
                         hintText: 'http://192.168.1.10:8765',
-                        prefixIcon: const Icon(Icons.computer_rounded),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
+                        prefixIcon: const Icon(Icons.link_rounded),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -286,9 +430,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         labelText: vi ? 'Mã PIN (nếu có)' : 'PIN (optional)',
                         hintText: '••••',
                         prefixIcon: const Icon(Icons.lock_outline_rounded),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                       ),
                     ),
                     if (_error != null) ...[
@@ -309,10 +451,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     FilledButton.tonal(
                       onPressed: _connecting ? null : () => _connect(_urlCtrl.text),
                       style: FilledButton.styleFrom(
-                        minimumSize: const Size.fromHeight(48),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
+                        minimumSize: const Size.fromHeight(46),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
                       child: _connecting
                           ? const SizedBox(
@@ -331,12 +471,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
             ),
 
             if (_recentUrls.isNotEmpty) ...[
-              const SizedBox(height: 22),
+              const SizedBox(height: 20),
               Text(
-                vi ? 'Máy tính gần đây' : 'Recent Computers',
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
+                vi ? 'Kết nối gần đây' : 'Recent Computers',
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 8),
               ..._recentUrls.map(
@@ -348,9 +486,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     side: BorderSide(color: cs.outlineVariant),
                   ),
                   child: ListTile(
-                    leading: const Icon(Icons.laptop_mac_rounded),
-                    title: Text(url, style: const TextStyle(fontFamily: 'monospace', fontSize: 13.5)),
-                    trailing: const Icon(Icons.chevron_right_rounded),
+                    leading: const Icon(Icons.history_rounded),
+                    title: Text(url, style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      onPressed: () => _removeRecent(url),
+                    ),
                     onTap: _connecting ? null : () => _connect(url),
                   ),
                 ),

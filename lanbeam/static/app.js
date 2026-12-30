@@ -11,12 +11,17 @@
       pin_submit: "Mở khóa",
       pin_wrong: "Mã PIN không đúng, vui lòng thử lại.",
       readonly_notice: "Chế độ chỉ đọc: chỉ cho phép xem và tải tệp xuống.",
-      dropzone_title: "Kéo thả tệp vào đây hoặc nhấn để chọn",
+      dropzone_title: "Kéo thả tệp, nhấn chọn hoặc dán ảnh (Ctrl+V)",
       dropzone_hint: "Hỗ trợ ảnh, video, tài liệu dung lượng lớn — truyền trực tiếp qua Wi-Fi nội bộ",
       choose_files: "Chọn tệp",
       files_heading: "Tệp đã chia sẻ",
       search_files: "Tìm tệp...",
       download_all: "Tải ZIP",
+      filter_all: "Tất cả",
+      filter_image: "Ảnh",
+      filter_video: "Video",
+      filter_docs: "Tài liệu",
+      filter_other: "Khác",
       no_files_title: "Chưa có tệp nào",
       no_files_sub: "Gửi tệp từ điện thoại hoặc máy tính — mọi thiết bị cùng Wi-Fi sẽ thấy ngay.",
       text_heading: "Văn bản & Liên kết",
@@ -36,6 +41,8 @@
       uploading: "Đang tải lên...",
       upload_done: "Đã gửi xong",
       upload_failed: "Gửi thất bại",
+      upload_cancelled: "Đã hủy",
+      pasted_upload: "Đang gửi ảnh vừa dán...",
       file_received: "Tệp mới:",
       text_received: "Văn bản mới đã đồng bộ",
       just_now: "Vừa xong",
@@ -50,12 +57,17 @@
       pin_submit: "Unlock",
       pin_wrong: "Incorrect PIN. Please try again.",
       readonly_notice: "Read-only mode: downloads and previews only.",
-      dropzone_title: "Drop files here or click to select",
+      dropzone_title: "Drop files, click to select, or paste (Ctrl+V)",
       dropzone_hint: "Photos, videos, and large files — streamed directly over local Wi-Fi",
       choose_files: "Choose Files",
       files_heading: "Shared Files",
       search_files: "Search files...",
       download_all: "Download ZIP",
+      filter_all: "All",
+      filter_image: "Images",
+      filter_video: "Videos",
+      filter_docs: "Docs",
+      filter_other: "Other",
       no_files_title: "No shared files yet",
       no_files_sub: "Send files from your phone or computer — every device on this Wi-Fi sees them instantly.",
       text_heading: "Quick Text & Links",
@@ -75,6 +87,8 @@
       uploading: "Uploading...",
       upload_done: "Sent",
       upload_failed: "Upload failed",
+      upload_cancelled: "Cancelled",
+      pasted_upload: "Beaming pasted image...",
       file_received: "New file:",
       text_received: "New text synced",
       just_now: "Just now",
@@ -92,6 +106,7 @@
     files: [],
     texts: [],
     searchQuery: "",
+    categoryFilter: "all",
     eventSource: null,
   };
 
@@ -360,6 +375,17 @@
       } catch {}
     });
 
+    es.addEventListener("file_updated", (ev) => {
+      try {
+        const updated = JSON.parse(ev.data);
+        const idx = state.files.findIndex((f) => f.id === updated.id);
+        if (idx >= 0) {
+          state.files[idx] = updated;
+          renderFiles();
+        }
+      } catch {}
+    });
+
     es.addEventListener("file_deleted", (ev) => {
       try {
         const { id } = JSON.parse(ev.data);
@@ -394,20 +420,32 @@
 
   // --- Renderers -----------------------------------------------------------
 
+  function matchesCategory(file, filter) {
+    if (filter === "all") return true;
+    if (filter === "image") return file.category === "image";
+    if (filter === "video") return file.category === "video" || file.category === "audio";
+    if (filter === "docs") return file.category === "pdf" || file.category === "text";
+    return !["image", "video", "audio", "pdf", "text"].includes(file.category);
+  }
+
   function renderFiles() {
     const listEl = $("file-list");
     const emptyEl = $("files-empty");
     const summaryEl = $("files-summary");
     const dlAllBtn = $("download-all-btn");
+    const filterBar = $("filter-bar");
 
     const q = state.searchQuery.trim().toLowerCase();
-    const filtered = q
-      ? state.files.filter((f) => f.name.toLowerCase().includes(q) || (f.sender || "").toLowerCase().includes(q))
-      : state.files;
+    const filtered = state.files.filter((f) => {
+      if (!matchesCategory(f, state.categoryFilter)) return false;
+      if (!q) return true;
+      return f.name.toLowerCase().includes(q) || (f.sender || "").toLowerCase().includes(q);
+    });
 
     const totalSize = state.files.reduce((acc, f) => acc + (f.size || 0), 0);
     summaryEl.textContent = state.files.length > 0 ? `${state.files.length} · ${formatBytes(totalSize)}` : "0";
     dlAllBtn.classList.toggle("hidden", state.files.length === 0);
+    if (filterBar) filterBar.classList.toggle("hidden", state.files.length === 0);
 
     listEl.innerHTML = "";
     if (filtered.length === 0) {
@@ -423,10 +461,23 @@
       const row = document.createElement("div");
       row.className = "file-row";
 
-      const badge = document.createElement("div");
-      badge.className = "file-badge";
-      badge.dataset.cat = file.category || "file";
-      badge.innerHTML = categorySvg(file.category);
+      let visual;
+      if (file.category === "image") {
+        const thumb = document.createElement("img");
+        thumb.className = "file-thumb";
+        thumb.src = `/api/files/${encodeURIComponent(file.id)}/preview`;
+        thumb.alt = file.name;
+        thumb.loading = "lazy";
+        thumb.decoding = "async";
+        thumb.addEventListener("click", () => openPreview(file));
+        visual = thumb;
+      } else {
+        const badge = document.createElement("div");
+        badge.className = "file-badge";
+        badge.dataset.cat = file.category || "file";
+        badge.innerHTML = categorySvg(file.category);
+        visual = badge;
+      }
 
       const info = document.createElement("div");
       info.className = "file-info";
@@ -483,7 +534,7 @@
         actions.appendChild(delBtn);
       }
 
-      row.append(badge, info, actions);
+      row.append(visual, info, actions);
       frag.appendChild(row);
     }
 
@@ -572,7 +623,10 @@
       itemEl.innerHTML = `
         <div class="upload-item-top">
           <span class="upload-name">${escapeHtml(file.name)}</span>
-          <span class="upload-meta">${t("uploading")}</span>
+          <div class="upload-right">
+            <span class="upload-meta">${t("uploading")}</span>
+            <button type="button" class="upload-cancel" aria-label="Cancel" title="Cancel">✕</button>
+          </div>
         </div>
         <div class="progress-track"><div class="progress-fill"></div></div>
       `;
@@ -580,6 +634,7 @@
 
       const metaEl = itemEl.querySelector(".upload-meta");
       const fillEl = itemEl.querySelector(".progress-fill");
+      const cancelBtn = itemEl.querySelector(".upload-cancel");
       const startedAt = performance.now();
 
       const xhr = new XMLHttpRequest();
@@ -588,16 +643,23 @@
       xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
       xhr.setRequestHeader("X-Filename", encodeURIComponent(file.name));
 
+      cancelBtn.addEventListener("click", () => {
+        xhr.abort();
+      });
+
       xhr.upload.onprogress = (ev) => {
         if (!ev.lengthComputable) return;
         const pct = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
         fillEl.style.width = `${pct}%`;
         const elapsedSec = Math.max(0.1, (performance.now() - startedAt) / 1000);
-        const speed = formatBytes(ev.loaded / elapsedSec);
-        metaEl.textContent = `${pct}% · ${speed}/s`;
+        const bytesPerSec = ev.loaded / elapsedSec;
+        const remainingSec = bytesPerSec > 0 ? Math.ceil((ev.total - ev.loaded) / bytesPerSec) : 0;
+        const eta = remainingSec > 1 ? ` · ~${remainingSec}s` : "";
+        metaEl.textContent = `${pct}% · ${formatBytes(bytesPerSec)}/s${eta}`;
       };
 
       xhr.onload = () => {
+        cancelBtn.remove();
         if (xhr.status >= 200 && xhr.status < 300) {
           itemEl.classList.add("done");
           fillEl.style.width = "100%";
@@ -624,7 +686,18 @@
         }
       };
 
+      xhr.onabort = () => {
+        cancelBtn.remove();
+        itemEl.classList.add("error");
+        metaEl.textContent = t("upload_cancelled");
+        setTimeout(() => {
+          itemEl.remove();
+          if (!queueEl.children.length) queueEl.classList.add("hidden");
+        }, 1200);
+      };
+
       xhr.onerror = () => {
+        cancelBtn.remove();
         itemEl.classList.add("error");
         metaEl.textContent = t("upload_failed");
         showToast(t("upload_failed"), true);
@@ -837,6 +910,40 @@
     $("file-search").addEventListener("input", (ev) => {
       state.searchQuery = ev.target.value;
       renderFiles();
+    });
+
+    // Category filter chips
+    document.querySelectorAll(".filter-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        state.categoryFilter = chip.dataset.filter || "all";
+        document.querySelectorAll(".filter-chip").forEach((c) => c.classList.toggle("active", c === chip));
+        renderFiles();
+      });
+    });
+
+    // Global Ctrl+V paste-to-upload for screenshots & copied files
+    window.addEventListener("paste", (ev) => {
+      if (state.info?.read_only) return;
+      const items = ev.clipboardData?.items;
+      if (!items) return;
+      const pastedFiles = [];
+      for (const item of items) {
+        if (item.kind === "file") {
+          const blob = item.getAsFile();
+          if (blob) {
+            const ext = (blob.type && blob.type.split("/")[1]) || "png";
+            const name = blob.name && blob.name !== "image.png"
+              ? blob.name
+              : `screenshot-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.${ext}`;
+            pastedFiles.push(new File([blob], name, { type: blob.type || "application/octet-stream" }));
+          }
+        }
+      }
+      if (pastedFiles.length > 0) {
+        ev.preventDefault();
+        showToast(t("pasted_upload"));
+        uploadFiles(pastedFiles);
+      }
     });
 
     // Text snippet form
