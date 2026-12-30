@@ -104,12 +104,56 @@ def build_parser() -> argparse.ArgumentParser:
         help="Do not print the terminal QR code on startup.",
     )
     parser.add_argument(
+        "--https",
+        action="store_true",
+        help="Enable HTTPS/TLS encryption (auto-generates a temporary self-signed cert via openssl if --cert/--key omitted).",
+    )
+    parser.add_argument(
+        "--cert",
+        type=Path,
+        default=None,
+        help="Path to PEM TLS certificate file (requires --key).",
+    )
+    parser.add_argument(
+        "--key",
+        type=Path,
+        default=None,
+        help="Path to PEM TLS private key file (requires --cert).",
+    )
+    parser.add_argument(
         "-V",
         "--version",
         action="version",
         version=f"{__app_name__} {__version__}",
     )
     return parser
+
+
+def _generate_temp_self_signed_cert(temp_dir: Path) -> tuple[Path, Path]:
+    """Generate a temporary self-signed TLS cert/key pair using system openssl."""
+    import shutil
+    import subprocess
+
+    if not shutil.which("openssl"):
+        raise RuntimeError("--https requires `openssl` on PATH (or pass --cert and --key explicitly).")
+    cert_path = temp_dir / "lanbeam-cert.pem"
+    key_path = temp_dir / "lanbeam-key.pem"
+    proc = subprocess.run(
+        [
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+            "-keyout", str(key_path),
+            "-out", str(cert_path),
+            "-days", "7",
+            "-subj", "/CN=LanBeam Local",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if proc.returncode != 0 or not cert_path.is_file() or not key_path.is_file():
+        raise RuntimeError(f"Failed to generate self-signed TLS certificate: {proc.stderr.strip()}")
+    return cert_path, key_path
 
 
 def _enable_windows_ansi() -> None:
@@ -128,9 +172,11 @@ def _print_banner(server: LanBeamServer, show_qr: bool) -> None:
     print(f"  Device   : {server.host_name}")
     print(f"  URL      : {primary_url}")
     if len(server.addresses) > 1:
-        extras = ", ".join(f"http://{a.ip}:{server.config.port} ({a.interface})" for a in server.addresses[1:])
+        extras = ", ".join(f"{server.scheme}://{a.ip}:{server.config.port} ({a.interface})" for a in server.addresses[1:])
         print(f"  Other IP : {extras}")
     print(f"  Save dir : {server.store.storage_dir}")
+    if server.use_tls:
+        print("  TLS      : Enabled (HTTPS encrypted transport)")
     if server.auth.enabled and server.auth.pin:
         mode = "embedded in QR" if server.config.embed_pin_in_qr else "manual entry required"
         print(f"  PIN      : {server.auth.pin} ({mode})")
@@ -156,6 +202,8 @@ def _print_banner(server: LanBeamServer, show_qr: bool) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    import tempfile
+
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -167,12 +215,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     max_file_size = int(args.max_size * 1024 * 1024) if args.max_size is not None else None
     port = find_available_port(preferred_port=args.port, host=args.host)
 
+    ssl_cert: Path | None = args.cert.expanduser().resolve() if args.cert else None
+    ssl_key: Path | None = args.key.expanduser().resolve() if args.key else None
+    temp_tls_dir: tempfile.TemporaryDirectory[str] | None = None
+
+    if bool(ssl_cert) != bool(ssl_key):
+        print("Error: --cert and --key must be provided together.", file=sys.stderr)
+        return 2
+    if args.https and not ssl_cert:
+        temp_tls_dir = tempfile.TemporaryDirectory(prefix="lanbeam-tls-")
+        try:
+            ssl_cert, ssl_key = _generate_temp_self_signed_cert(Path(temp_tls_dir.name))
+        except RuntimeError as exc:
+            temp_tls_dir.cleanup()
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+
     store = ShareStore(storage_dir=storage_dir, max_file_size=max_file_size)
     for raw_path in args.paths:
         target = Path(raw_path)
         try:
             store.register_external_path(target, sender=args.name or get_host_display_name())
         except FileNotFoundError as exc:
+            if temp_tls_dir is not None:
+                temp_tls_dir.cleanup()
             print(f"Error: {exc}", file=sys.stderr)
             return 2
 
@@ -186,13 +252,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         auto_clipboard=args.clipboard,
         max_file_size=max_file_size,
         host_name=args.name,
+        ssl_cert=ssl_cert,
+        ssl_key=ssl_key,
     )
     server = LanBeamServer(config=config, store=store)
 
     _print_banner(server, show_qr=not args.no_qr)
 
     if args.open_browser:
-        local_url = f"http://127.0.0.1:{server.config.port}"
+        local_url = f"{server.scheme}://127.0.0.1:{server.config.port}"
         if pin:
             local_url += f"/?pin={pin}"
         threading.Timer(0.4, lambda: webbrowser.open(local_url)).start()
@@ -213,6 +281,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         server.serve_forever(poll_interval=0.4)
     finally:
         server.server_close()
+        if temp_tls_dir is not None:
+            temp_tls_dir.cleanup()
 
     return 0
 

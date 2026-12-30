@@ -9,8 +9,8 @@ import mimetypes
 import queue
 import re
 import socket
+import ssl
 import sys
-import tempfile
 import threading
 import urllib.parse
 import zipfile
@@ -20,7 +20,7 @@ from email.policy import default as email_default_policy
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from . import __app_name__, __version__
 from .clipboard import copy_to_system_clipboard
@@ -57,6 +57,60 @@ _PRECOMPRESSED_EXTS = frozenset(
         ".pdf", ".apk", ".ipa", ".dmg", ".docx", ".xlsx", ".pptx",
     }
 )
+_TEXT_PLAIN_PREVIEW_MIMES = frozenset(
+    {
+        "text/html",
+        "application/xhtml+xml",
+        "text/xml",
+        "application/xml",
+        "application/javascript",
+        "text/javascript",
+    }
+)
+_TEXT_PLAIN_PREVIEW_EXTS = frozenset({".html", ".htm", ".xhtml", ".xml", ".js", ".mjs", ".cjs"})
+
+
+class _ChunkedStreamWriter:
+    """Non-seekable writable adapter streaming ZipFile output as HTTP/1.1 chunked encoding."""
+
+    def __init__(self, wfile: BinaryIO, buffer_size: int = 64 * 1024) -> None:
+        self._wfile = wfile
+        self._buffer_size = buffer_size
+        self._buf = bytearray()
+        self._total = 0
+
+    def writable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return False
+
+    def tell(self) -> int:
+        return self._total
+
+    def write(self, data: bytes | bytearray | memoryview) -> int:
+        view = bytes(data)
+        if not view:
+            return 0
+        self._buf.extend(view)
+        self._total += len(view)
+        if len(self._buf) >= self._buffer_size:
+            self.flush()
+        return len(view)
+
+    def flush(self) -> None:
+        if self._buf:
+            chunk = bytes(self._buf)
+            self._buf.clear()
+            self._wfile.write(f"{len(chunk):x}\r\n".encode("ascii"))
+            self._wfile.write(chunk)
+            self._wfile.write(b"\r\n")
+            self._wfile.flush()
+
+    def finish(self) -> None:
+        self.flush()
+        self._wfile.write(b"0\r\n\r\n")
+        self._wfile.flush()
 
 
 @dataclass
@@ -71,6 +125,8 @@ class ServerConfig:
     max_file_size: int | None = None
     host_name: str | None = None
     enable_discovery: bool = True
+    ssl_cert: Path | None = None
+    ssl_key: Path | None = None
 
 
 class LanBeamServer(ThreadingHTTPServer):
@@ -84,13 +140,23 @@ class LanBeamServer(ThreadingHTTPServer):
         self.host_name = config.host_name or get_host_display_name()
         self.addresses: list[NetworkAddress] = list_lan_addresses()
         self.shutdown_event = threading.Event()
+        self.use_tls = bool(config.ssl_cert and config.ssl_key)
         super().__init__((config.host, config.port), LanBeamRequestHandler)
+        if self.use_tls:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.load_cert_chain(certfile=str(config.ssl_cert), keyfile=str(config.ssl_key))
+            self.socket = ctx.wrap_socket(self.socket, server_side=True)
         # Update actual bound port in case port=0 was passed (e.g. in tests)
         self.config.port = int(self.server_address[1])
         self._discovery: UdpDiscoveryResponder | None = None
         if config.enable_discovery and config.host in {"0.0.0.0", ""}:
             self._discovery = UdpDiscoveryResponder(self.discovery_payload)
             self._discovery.start()
+
+    @property
+    def scheme(self) -> str:
+        return "https" if self.use_tls else "http"
 
     def refresh_addresses(self) -> list[NetworkAddress]:
         """Re-scan active LAN interfaces (e.g. after switching Wi-Fi or hotspot)."""
@@ -104,6 +170,7 @@ class LanBeamServer(ThreadingHTTPServer):
             "version": __version__,
             "host_name": self.host_name,
             "port": self.config.port,
+            "scheme": self.scheme,
             "pin_required": self.auth.enabled,
         }
 
@@ -116,21 +183,34 @@ class LanBeamServer(ThreadingHTTPServer):
         auto_clipboard: bool | None = None,
     ) -> None:
         """Apply PIN, read-only, or clipboard settings live without losing session state."""
+        pin_changed = False
+        read_only_changed = False
         if update_pin:
             clean_pin = pin.strip() if pin else None
             if clean_pin != self.auth.pin:
                 self.config.pin = clean_pin
                 self.auth = PinAuthManager(pin=clean_pin)
+                pin_changed = True
                 # Kick any previously authenticated SSE streams so they re-authenticate
                 self.store.disconnect_all_subscribers()
-        if read_only is not None:
+        if read_only is not None and read_only != self.config.read_only:
             self.config.read_only = read_only
+            read_only_changed = True
         if auto_clipboard is not None:
             self.config.auto_clipboard = auto_clipboard
 
+        if read_only_changed and not pin_changed:
+            self.store.broadcast(
+                "settings_updated",
+                {
+                    "read_only": self.config.read_only,
+                    "pin_required": self.auth.enabled,
+                },
+            )
+
     def build_share_url(self, ip: str | None = None, include_pin: bool = False) -> str:
         chosen_ip = ip or (self.addresses[0].ip if self.addresses else "127.0.0.1")
-        url = f"http://{chosen_ip}:{self.config.port}"
+        url = f"{self.scheme}://{chosen_ip}:{self.config.port}"
         if include_pin and self.auth.enabled and self.config.embed_pin_in_qr and self.auth.pin:
             url += f"/?pin={urllib.parse.quote(self.auth.pin)}"
         return url
@@ -159,6 +239,7 @@ def _parse_multipart_upload(content_type: str, body: bytes) -> list[tuple[str, b
 
 class LanBeamRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 60
     server: LanBeamServer  # type: ignore[assignment]
 
     def log_message(self, format: str, *args: Any) -> None:
@@ -390,6 +471,12 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
 
     # --- Handlers ------------------------------------------------------------
 
+    def _cookie_header_value(self, token: str) -> str:
+        flags = "Path=/; HttpOnly; SameSite=Lax"
+        if self.server.use_tls:
+            flags += "; Secure"
+        return f"{PinAuthManager.COOKIE_NAME}={token}; {flags}; Max-Age={self.server.auth.ttl_seconds}"
+
     def _send_cached_asset(self, raw_bytes: bytes, content_type: str, cache_control: str = "no-cache") -> None:
         etag = f'"{hashlib.sha256(raw_bytes).hexdigest()[:16]}"'
         if self.headers.get("If-None-Match") == etag:
@@ -400,27 +487,51 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
             return
 
         accept_enc = self.headers.get("Accept-Encoding", "")
-        headers: dict[str, str] = {"ETag": etag, "Vary": "Accept-Encoding"}
+        headers: dict[str, str] = {
+            "ETag": etag,
+            "Vary": "Accept-Encoding",
+            "Referrer-Policy": "no-referrer",
+        }
         body = raw_bytes
-        if "gzip" in accept_enc and len(raw_bytes) >= 512:
+        compressible = content_type.startswith("text/") or any(
+            tok in content_type for tok in ("javascript", "json", "svg+xml", "manifest")
+        )
+        if compressible and "gzip" in accept_enc and len(raw_bytes) >= 512:
             body = gzip.compress(raw_bytes, compresslevel=5)
             headers["Content-Encoding"] = "gzip"
         self._send_bytes(body, content_type, cache_control=cache_control, extra_headers=headers)
 
     def _handle_index(self, query: dict[str, list[str]]) -> None:
         # Support seamless QR one-tap login via /?pin=XXXX -> Set-Cookie + 302 redirect to /
+        # Rate-limited identically to POST /api/auth to prevent PIN brute-forcing.
         pin_vals = query.get("pin")
-        if pin_vals and self.server.auth.enabled and self.server.auth.verify_pin(pin_vals[0]):
-            token = self.server.auth.issue_token()
-            self.send_response(HTTPStatus.FOUND)
-            self.send_header("Location", "/")
-            self.send_header(
-                "Set-Cookie",
-                f"{PinAuthManager.COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={self.server.auth.ttl_seconds}",
-            )
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
+        if pin_vals and self.server.auth.enabled:
+            retry_after = self.server.auth.lockout_remaining(self._client_ip)
+            if retry_after > 0:
+                self._send_json(
+                    {"error": f"Too many wrong PIN attempts. Wait {retry_after}s.", "code": "RATE_LIMITED"},
+                    status=HTTPStatus.TOO_MANY_REQUESTS,
+                    extra_headers={"Retry-After": str(retry_after)},
+                )
+                return
+            if self.server.auth.verify_pin(pin_vals[0]):
+                self.server.auth.clear_failures(self._client_ip)
+                token = self.server.auth.issue_token()
+                self.send_response(HTTPStatus.FOUND)
+                self.send_header("Location", "/")
+                self.send_header("Set-Cookie", self._cookie_header_value(token))
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            locked = self.server.auth.record_failure(self._client_ip)
+            if locked > 0:
+                self._send_json(
+                    {"error": f"Too many wrong PIN attempts. Wait {locked}s.", "code": "RATE_LIMITED"},
+                    status=HTTPStatus.TOO_MANY_REQUESTS,
+                    extra_headers={"Retry-After": str(locked)},
+                )
+                return
 
         index_path = STATIC_DIR / "index.html"
         self._send_cached_asset(index_path.read_bytes(), "text/html; charset=utf-8", cache_control="no-cache")
@@ -453,6 +564,7 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
             "app": __app_name__,
             "version": __version__,
             "host_name": self.server.host_name,
+            "scheme": self.server.scheme,
             "port": self.server.config.port,
             "primary_ip": primary_ip,
             "primary_url": self.server.build_share_url(primary_ip, include_pin=False),
@@ -505,12 +617,7 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
         token = self.server.auth.issue_token()
         self._send_json(
             {"ok": True},
-            extra_headers={
-                "Set-Cookie": (
-                    f"{PinAuthManager.COOKIE_NAME}={token}; Path=/; HttpOnly; "
-                    f"SameSite=Lax; Max-Age={self.server.auth.ttl_seconds}"
-                )
-            },
+            extra_headers={"Set-Cookie": self._cookie_header_value(token)},
         )
 
     def _handle_qr_svg(self, query: dict[str, list[str]]) -> None:
@@ -523,7 +630,10 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
         requested_ip = query.get("ip", [None])[0]
         chosen_ip = requested_ip if requested_ip in valid_ips else None
         share_url = self.server.build_share_url(chosen_ip, include_pin=True)
-        svg = generate_qr(share_url).to_svg(border=3, module_px=8)
+        try:
+            svg = generate_qr(share_url).to_svg(border=3, module_px=8)
+        except ValueError:
+            svg = generate_qr(self.server.build_share_url(chosen_ip, include_pin=False)).to_svg(border=3, module_px=8)
         self._send_bytes(svg.encode("utf-8"), "image/svg+xml; charset=utf-8", cache_control="no-store")
 
     def _handle_upload(self) -> None:
@@ -622,8 +732,22 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
         safe_ascii = sanitize_filename(record.name).encode("ascii", "replace").decode("ascii").replace('"', "_")
         utf8_name = urllib.parse.quote(record.name)
 
+        serve_mime = record.mime_type
+        csp_header: str | None = None
+        if inline:
+            ext = record.path.suffix.lower()
+            if record.mime_type in _TEXT_PLAIN_PREVIEW_MIMES or ext in _TEXT_PLAIN_PREVIEW_EXTS:
+                # Neutralize active HTML/JS/XML uploads against same-origin XSS
+                serve_mime = "text/plain; charset=utf-8"
+                csp_header = "sandbox"
+            elif record.mime_type == "image/svg+xml" or ext in {".svg", ".svgz"}:
+                # Sandbox inline SVGs so embedded <script>/onload handlers can never execute
+                csp_header = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+            elif record.mime_type != "application/pdf":
+                csp_header = "default-src 'none'; media-src 'self'; img-src 'self'; style-src 'unsafe-inline'"
+
         self.send_response(status)
-        self.send_header("Content-Type", record.mime_type)
+        self.send_header("Content-Type", serve_mime)
         self.send_header("Content-Length", str(content_len))
         self.send_header("Accept-Ranges", "bytes")
         self.send_header(
@@ -631,6 +755,9 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
             f'{disposition_type}; filename="{safe_ascii}"; filename*=UTF-8\'\'{utf8_name}',
         )
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if csp_header:
+            self.send_header("Content-Security-Policy", csp_header)
         if status == HTTPStatus.PARTIAL_CONTENT:
             self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
         self.end_headers()
@@ -648,7 +775,7 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
                         break
                     self.wfile.write(chunk)
                     remaining -= len(chunk)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, socket.timeout, OSError):
             return
 
     def _handle_download_all_zip(self) -> None:
@@ -658,10 +785,23 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "No files available to download"}, status=HTTPStatus.NOT_FOUND)
             return
 
-        with tempfile.SpooledTemporaryFile(max_size=16 * 1024 * 1024) as tmp_zip:
-            used_names: set[str] = set()
-            with zipfile.ZipFile(tmp_zip, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        # Stream ZIP directly over HTTP/1.1 chunked encoding (zero temp disk usage, constant RAM)
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.send_header("Content-Disposition", 'attachment; filename="lanbeam-files.zip"')
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+
+        chunked = _ChunkedStreamWriter(self.wfile)
+        used_names: set[str] = set()
+        try:
+            with zipfile.ZipFile(chunked, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:  # type: ignore[arg-type]
                 for rec in valid_files:
+                    if not rec.path.is_file():
+                        continue
                     arcname = rec.name
                     if arcname in used_names:
                         stem, dot, ext = arcname.rpartition(".")
@@ -678,27 +818,15 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
                         if rec.path.suffix.lower() in _PRECOMPRESSED_EXTS
                         else zipfile.ZIP_DEFLATED
                     )
-                    zf.write(rec.path, arcname=arcname, compress_type=compress_type)
-
-            tmp_zip.seek(0, 2)
-            zip_size = tmp_zip.tell()
-            tmp_zip.seek(0)
-
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "application/zip")
-            self.send_header("Content-Length", str(zip_size))
-            self.send_header("Content-Disposition", 'attachment; filename="lanbeam-files.zip"')
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-
-            try:
-                while True:
-                    chunk = tmp_zip.read(CHUNK_SIZE)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
-            except (BrokenPipeError, ConnectionResetError):
-                return
+                    try:
+                        zf.write(rec.path, arcname=arcname, compress_type=compress_type)
+                    except OSError:
+                        # Skip file if it disappeared or became unreadable mid-archive
+                        continue
+            chunked.finish()
+        except (BrokenPipeError, ConnectionResetError, socket.timeout, OSError):
+            self.close_connection = True
+            return
 
     def _handle_add_text(self) -> None:
         try:
@@ -720,6 +848,10 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_sse(self) -> None:
         subscriber = self.server.store.subscribe(self._device_label)
+        try:
+            self.connection.settimeout(30.0)
+        except OSError:
+            pass
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")

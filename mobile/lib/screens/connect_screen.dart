@@ -207,10 +207,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _error = null;
     });
 
-    final client = LanBeamClient(
-      baseUrl: parsed.baseUrl,
-      pin: effectivePin.isEmpty ? null : effectivePin,
-    );
+    final client = LanBeamClient(baseUrl: parsed.baseUrl);
 
     try {
       ServerInfo info = await client.fetchInfo();

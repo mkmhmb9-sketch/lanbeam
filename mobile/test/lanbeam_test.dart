@@ -155,6 +155,80 @@ void main() {
     });
   });
 
+  test('LanBeamClient authenticates once and uses cookie without resending PIN header', () async {
+    final previousOverrides = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() => HttpOverrides.global = previousOverrides);
+
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    int pinHeaderCount = 0;
+    int cookieHeaderCount = 0;
+
+    server.listen((HttpRequest req) async {
+      if (req.headers.value('X-LanBeam-Pin') != null) {
+        pinHeaderCount++;
+      }
+      if ((req.headers.value('Cookie') ?? '').contains('lanbeam_session=tok123')) {
+        cookieHeaderCount++;
+      }
+
+      if (req.uri.path == '/api/info') {
+        final authed = (req.headers.value('Cookie') ?? '').contains('lanbeam_session=tok123');
+        req.response
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({
+            'app': 'LanBeam',
+            'version': '1.3.0',
+            'host_name': 'PinPC',
+            'port': server.port,
+            'primary_url': 'http://127.0.0.1:${server.port}',
+            'pin_required': true,
+            'authenticated': authed,
+            'read_only': false,
+          }));
+        await req.response.close();
+        return;
+      }
+      if (req.uri.path == '/api/auth' && req.method == 'POST') {
+        req.response
+          ..headers.set('Set-Cookie', 'lanbeam_session=tok123; Path=/; HttpOnly')
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({'ok': true}));
+        await req.response.close();
+        return;
+      }
+      if (req.uri.path == '/api/files') {
+        req.response
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({'files': []}));
+        await req.response.close();
+        return;
+      }
+      req.response.statusCode = 404;
+      await req.response.close();
+    });
+
+    final client = LanBeamClient(baseUrl: 'http://127.0.0.1:${server.port}');
+    try {
+      final info1 = await client.fetchInfo();
+      expect(info1.pinRequired, isTrue);
+      expect(info1.authenticated, isFalse);
+
+      await client.authenticate('2580');
+      final info2 = await client.fetchInfo();
+      expect(info2.authenticated, isTrue);
+      await client.listFiles();
+
+      expect(pinHeaderCount, 0);
+      expect(cookieHeaderCount, 2);
+      expect(client.authHeaders.containsKey('Cookie'), isTrue);
+      expect(client.authHeaders.containsKey('X-LanBeam-Pin'), isFalse);
+    } finally {
+      client.close();
+      await server.close(force: true);
+    }
+  });
+
   testWidgets('LanBeamMobileApp renders ConnectScreen with QR CTA', (tester) async {
     await tester.pumpWidget(const LanBeamMobileApp());
     await tester.pump();

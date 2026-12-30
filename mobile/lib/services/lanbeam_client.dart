@@ -67,21 +67,24 @@ class LanBeamClient {
   String? _sessionCookie;
   late final HttpClient _http;
 
-  Map<String, String> get authHeaders => {
-        if (_sessionCookie != null && _sessionCookie!.isNotEmpty)
-          'Cookie': _sessionCookie!,
-        if (pin != null && pin!.isNotEmpty) 'X-LanBeam-Pin': pin!,
-      };
+  Map<String, String> get authHeaders {
+    if (_sessionCookie != null && _sessionCookie!.isNotEmpty) {
+      return {'Cookie': _sessionCookie!};
+    }
+    if (pin != null && pin!.isNotEmpty) {
+      return {'X-LanBeam-Pin': pin!};
+    }
+    return const {};
+  }
 
   String previewUrl(String fileId) =>
       '$baseUrl/api/files/${Uri.encodeComponent(fileId)}/preview';
 
-  void _applyAuthHeaders(HttpClientRequest req) {
-    req.headers.set('User-Agent', 'LanBeamMobile/1.2 (${Platform.operatingSystem})');
+  void _applyAuthHeaders(HttpClientRequest req, {bool includePinFallback = true}) {
+    req.headers.set('User-Agent', 'LanBeamMobile/1.3 (${Platform.operatingSystem})');
     if (_sessionCookie != null && _sessionCookie!.isNotEmpty) {
       req.headers.set('Cookie', _sessionCookie!);
-    }
-    if (pin != null && pin!.isNotEmpty) {
+    } else if (includePinFallback && pin != null && pin!.isNotEmpty) {
       req.headers.set('X-LanBeam-Pin', pin!);
     }
   }
@@ -98,10 +101,11 @@ class LanBeamClient {
     String method,
     String path, {
     Map<String, dynamic>? body,
+    bool includePinFallback = true,
   }) async {
     final uri = Uri.parse('$baseUrl$path');
     final req = await _http.openUrl(method, uri);
-    _applyAuthHeaders(req);
+    _applyAuthHeaders(req, includePinFallback: includePinFallback);
     if (body != null) {
       final encoded = utf8.encode(jsonEncode(body));
       req.headers.contentType = ContentType.json;
@@ -128,13 +132,19 @@ class LanBeamClient {
   }
 
   Future<ServerInfo> fetchInfo() async {
-    final data = await _jsonRequest('GET', '/api/info');
+    final data = await _jsonRequest('GET', '/api/info', includePinFallback: false);
     return ServerInfo.fromJson(data);
   }
 
   Future<void> authenticate(String candidatePin) async {
-    pin = candidatePin.trim();
-    await _jsonRequest('POST', '/api/auth', body: {'pin': pin});
+    final trimmed = candidatePin.trim();
+    await _jsonRequest(
+      'POST',
+      '/api/auth',
+      body: {'pin': trimmed},
+      includePinFallback: false,
+    );
+    pin = trimmed;
   }
 
   Future<List<SharedFileItem>> listFiles() async {

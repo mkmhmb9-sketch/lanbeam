@@ -130,7 +130,7 @@ class NativeBridge {
   }
 
   static Future<bool> openUrl(String url) async {
-    if (!Platform.isAndroid) return false;
+    if (!Platform.isAndroid && !Platform.isIOS) return false;
     try {
       final ok = await _channel.invokeMethod<bool>('openUrl', {'url': url});
       return ok == true;
@@ -140,7 +140,7 @@ class NativeBridge {
   }
 
   static Future<void> setKeepScreenOn(bool enabled) async {
-    if (!Platform.isAndroid) return;
+    if (!Platform.isAndroid && !Platform.isIOS) return;
     try {
       await _channel.invokeMethod<bool>('setKeepScreenOn', {'enabled': enabled});
     } catch (_) {}

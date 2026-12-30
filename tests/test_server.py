@@ -294,11 +294,90 @@ class ServerIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(st, 201)
 
-            st, _, zip_data = srv.request("GET", "/api/download-all.zip", headers=auth_hdr)
+            st, hdrs_zip, zip_data = srv.request("GET", "/api/download-all.zip", headers=auth_hdr)
             self.assertEqual(st, 200)
+            self.assertEqual(hdrs_zip.get("transfer-encoding"), "chunked")
             with zipfile.ZipFile(io.BytesIO(zip_data)) as zf:
+                self.assertIsNone(zf.testzip())
                 self.assertEqual(zf.getinfo("clip.mp4").compress_type, zipfile.ZIP_STORED)
                 self.assertEqual(zf.getinfo("notes.txt").compress_type, zipfile.ZIP_DEFLATED)
+
+    def test_query_pin_rate_limit_blocks_bruteforce(self) -> None:
+        with _RunningServer(pin="7391") as srv:
+            for _ in range(4):
+                st, hdrs, _ = srv.request("GET", "/?pin=0000")
+                self.assertEqual(st, 200)
+                self.assertNotIn("set-cookie", hdrs)
+
+            # 5th wrong attempt via /?pin= triggers HTTP 429 lockout
+            st5, hdrs5, _ = srv.request("GET", "/?pin=0000")
+            self.assertEqual(st5, 429)
+            self.assertIn("retry-after", hdrs5)
+
+            # Even correct /?pin= is blocked during lockout
+            st6, _, _ = srv.request("GET", "/?pin=7391")
+            self.assertEqual(st6, 429)
+
+    def test_preview_xss_headers_for_html_and_svg(self) -> None:
+        with _RunningServer() as srv:
+            # Upload HTML payload
+            st, _, raw = srv.request(
+                "POST",
+                "/api/upload",
+                body=b"<html><script>alert(1)</script></html>",
+                headers={"X-Filename": "evil.html", "Content-Type": "text/html"},
+            )
+            self.assertEqual(st, 201)
+            html_id = json.loads(raw)["file"]["id"]
+
+            st, hdrs, _ = srv.request("GET", f"/api/files/{html_id}/preview")
+            self.assertEqual(st, 200)
+            self.assertTrue(hdrs["content-type"].startswith("text/plain"))
+            self.assertEqual(hdrs.get("content-security-policy"), "sandbox")
+            self.assertEqual(hdrs.get("x-content-type-options"), "nosniff")
+
+            # Upload SVG payload
+            st, _, raw_svg = srv.request(
+                "POST",
+                "/api/upload",
+                body=b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>',
+                headers={"X-Filename": "icon.svg", "Content-Type": "image/svg+xml"},
+            )
+            self.assertEqual(st, 201)
+            svg_id = json.loads(raw_svg)["file"]["id"]
+
+            st, hdrs_svg, _ = srv.request("GET", f"/api/files/{svg_id}/preview")
+            self.assertEqual(st, 200)
+            self.assertIn("sandbox", hdrs_svg.get("content-security-policy", ""))
+
+    def test_settings_updated_sse_and_store_resilience(self) -> None:
+        import os
+
+        with _RunningServer() as srv:
+            sub = srv.store.subscribe("Client")
+            _ = sub.events.get(timeout=1)  # peers_updated
+            srv.server.update_settings(read_only=True)
+            ev = sub.events.get(timeout=1)
+            self.assertEqual(ev["event"], "settings_updated")
+            self.assertTrue(ev["data"]["read_only"])
+            srv.store.unsubscribe(sub.client_id)
+
+        # Verify ShareStore cleans orphaned .lanbeam_tmp_* files and ignores broken symlinks
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            orphan = d / ".lanbeam_tmp_deadbeef"
+            orphan.write_bytes(b"partial upload")
+            good = d / "good.txt"
+            good.write_text("ok", encoding="utf-8")
+            broken_link = d / "broken_link.txt"
+            try:
+                os.symlink(str(d / "does_not_exist.txt"), str(broken_link))
+            except OSError:
+                pass
+            store = ShareStore(d)
+            self.assertFalse(orphan.exists())
+            names = [f["name"] for f in store.list_files()]
+            self.assertEqual(names, ["good.txt"])
 
 
 if __name__ == "__main__":

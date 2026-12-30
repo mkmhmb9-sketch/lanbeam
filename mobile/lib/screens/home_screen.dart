@@ -36,6 +36,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _loading = true;
   bool _sseConnected = false;
   bool _disposed = false;
+  late bool _readOnly = widget.initialInfo.readOnly;
   List<SharedFileItem> _files = [];
   List<TextSnippetItem> _texts = [];
   String _search = '';
@@ -101,7 +102,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _handleIncomingShare(IncomingSharePayload payload) async {
-    if (widget.initialInfo.readOnly) {
+    if (_readOnly) {
       _toast(
         _vi ? 'Máy tính đang ở chế độ chỉ đọc.' : 'Computer is in read-only mode.',
         isError: true,
@@ -169,10 +170,18 @@ class _HomeScreenState extends State<HomeScreen> {
           Navigator.of(context).pop();
           return;
         }
+        if (ev.event == 'files_reloaded') {
+          _refreshAll();
+          return;
+        }
         setState(() {
           if (ev.event == 'connected') {
             _sseConnected = true;
             _reconnectAttempt = 0;
+          } else if (ev.event == 'settings_updated') {
+            if (ev.data['read_only'] is bool) {
+              _readOnly = ev.data['read_only'] as bool;
+            }
           } else if (ev.event == 'file_added') {
             final item = SharedFileItem.fromJson(ev.data);
             if (!_files.any((f) => f.id == item.id)) {
@@ -393,7 +402,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void _openImagePreview(SharedFileItem item) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => Scaffold(
+        builder: (previewCtx) => Scaffold(
           backgroundColor: Colors.black,
           appBar: AppBar(
             backgroundColor: Colors.black,
@@ -403,7 +412,11 @@ class _HomeScreenState extends State<HomeScreen> {
               IconButton(
                 tooltip: _vi ? 'Tải về máy' : 'Download',
                 icon: const Icon(Icons.download_rounded),
-                onPressed: () => _downloadFile(item),
+                onPressed: () {
+                  if (_activeCancelToken != null) return;
+                  Navigator.of(previewCtx).pop();
+                  _downloadFile(item);
+                },
               ),
             ],
           ),
@@ -428,7 +441,39 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<bool> _confirmDialog({required String title, required String body}) async {
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(_vi ? 'Hủy' : 'Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(_vi ? 'Xóa' : 'Delete'),
+          ),
+        ],
+      ),
+    );
+    return res == true;
+  }
+
   Future<void> _deleteFile(SharedFileItem item) async {
+    final confirmed = await _confirmDialog(
+      title: _vi ? 'Xóa tệp?' : 'Delete file?',
+      body: _vi
+          ? 'Xóa vĩnh viễn "${item.name}" khỏi phiên chia sẻ?'
+          : 'Permanently remove "${item.name}" from this session?',
+    );
+    if (!confirmed) return;
     try {
       await widget.client.deleteFile(item.id);
       if (mounted) {
@@ -476,6 +521,14 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _clearAllTexts() async {
+    if (_texts.isEmpty) return;
+    final confirmed = await _confirmDialog(
+      title: _vi ? 'Xóa toàn bộ văn bản?' : 'Clear all text?',
+      body: _vi
+          ? 'Xóa tất cả ${_texts.length} ghi chú đã chia sẻ?'
+          : 'Delete all ${_texts.length} shared text snippets?',
+    );
+    if (!confirmed) return;
     try {
       await widget.client.clearTexts();
       if (mounted) {
@@ -521,7 +574,7 @@ class _HomeScreenState extends State<HomeScreen> {
         final vi = widget.settings.isVietnamese;
         final isDark = widget.settings.isDark;
         final cs = Theme.of(context).colorScheme;
-        final readOnly = widget.initialInfo.readOnly;
+        final readOnly = _readOnly;
 
         final filteredFiles = _files.where((f) {
           if (!_matchesCategory(f)) return false;
@@ -766,6 +819,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                     headers: widget.client.authHeaders,
                                     width: 44,
                                     height: 44,
+                                    cacheWidth: 132,
+                                    cacheHeight: 132,
                                     fit: BoxFit.cover,
                                     errorBuilder: (_, __, ___) => CircleAvatar(
                                       backgroundColor: cs.primaryContainer,

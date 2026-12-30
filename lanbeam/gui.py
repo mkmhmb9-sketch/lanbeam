@@ -99,6 +99,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "new_file_toast": "Tệp mới từ thiết bị khác:",
         "new_text_toast": "Văn bản mới đã đồng bộ!",
         "clear_texts": "Xóa hết",
+        "clear_texts_confirm": "Xóa toàn bộ lịch sử văn bản đã chia sẻ?",
+        "delete_confirm_one": "Xóa tệp '{name}' khỏi phiên chia sẻ? (Tệp tải lên trong thư mục lưu sẽ bị xóa khỏi ổ cứng.)",
+        "delete_confirm_many": "Xóa {n} tệp đã chọn khỏi phiên chia sẻ? (Tệp tải lên trong thư mục lưu sẽ bị xóa khỏi ổ cứng.)",
         "settings_saved": "Đã áp dụng cài đặt mới (giữ nguyên tệp & văn bản).",
         "help_title": "Trợ giúp kết nối Wi-Fi & Tường lửa",
         "help_body": (
@@ -152,6 +155,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "new_file_toast": "New file received:",
         "new_text_toast": "New text synced!",
         "clear_texts": "Clear All",
+        "clear_texts_confirm": "Clear all shared text snippets?",
+        "delete_confirm_one": "Remove '{name}' from this session? (Uploaded files in the save folder will be deleted from disk.)",
+        "delete_confirm_many": "Remove {n} selected files from this session? (Uploaded files in the save folder will be deleted from disk.)",
         "settings_saved": "Updated settings live (files & text preserved).",
         "help_title": "Wi-Fi & Firewall Help",
         "help_body": (
@@ -282,13 +288,30 @@ class DesktopController:
         update_pin: bool = False,
         read_only: bool | None = None,
         auto_clipboard: bool | None = None,
-    ) -> None:
-        """Update server settings live in-place without losing shared files or text history."""
+    ) -> bool:
+        """Update server settings live in-place without losing shared files or text history.
+
+        Returns True if any setting actually changed.
+        """
         with self._lock:
+            changed = False
             if self.server is None or self.store is None:
                 if storage_dir is not None:
-                    self.storage_dir = storage_dir.expanduser().resolve()
-                return
+                    resolved = storage_dir.expanduser().resolve()
+                    if resolved != self.storage_dir:
+                        self.storage_dir = resolved
+                        changed = True
+                return changed
+
+            if update_pin:
+                clean_pin = pin.strip() if pin else None
+                if clean_pin != self.server.auth.pin:
+                    changed = True
+            if read_only is not None and read_only != self.server.config.read_only:
+                changed = True
+            if auto_clipboard is not None and auto_clipboard != self.server.config.auto_clipboard:
+                changed = True
+
             self.server.update_settings(
                 pin=pin,
                 update_pin=update_pin,
@@ -301,6 +324,8 @@ class DesktopController:
                     self.storage_dir = resolved
                     self.server.config.storage_dir = resolved
                     self.store.set_storage_dir(resolved)
+                    changed = True
+            return changed
 
     def clear_texts(self) -> int:
         if self.store is None:
@@ -361,6 +386,7 @@ class LanBeamDesktopApp:
         self._file_id_map: dict[str, dict[str, Any]] = {}
         self._text_id_list: list[dict[str, Any]] = []
         self._toast_timer: str | None = None
+        self._search_is_placeholder = True
 
         # Reactive Tk variables
         self.var_ip = tk.StringVar(value=self.addresses[0].ip if self.addresses else "127.0.0.1")
@@ -652,13 +678,15 @@ class LanBeamDesktopApp:
 
         self.ent_search = tk.Entry(search_row, textvariable=self.var_search, font=(self._font_family, 9), relief="solid", bd=1)
         self.ent_search.pack(fill="x", ipady=4)
+        self.ent_search.bind("<FocusIn>", self._on_search_focus_in)
+        self.ent_search.bind("<FocusOut>", self._on_search_focus_out)
         self._entries.append(self.ent_search)
 
         tree_wrap = tk.Frame(files_card)
         tree_wrap.pack(fill="both", expand=True)
         self._card_surfaces.append(tree_wrap)
 
-        self.file_tree = ttk.Treeview(tree_wrap, columns=("name", "size", "sender"), show="headings", selectmode="browse")
+        self.file_tree = ttk.Treeview(tree_wrap, columns=("name", "size", "sender"), show="headings", selectmode="extended")
         self.file_tree.column("name", width=290, anchor="w")
         self.file_tree.column("size", width=95, anchor="e")
         self.file_tree.column("sender", width=165, anchor="w")
@@ -669,6 +697,8 @@ class LanBeamDesktopApp:
         tree_scroll.pack(side="right", fill="y")
         self.file_tree.bind("<Double-1>", lambda _e: self._open_selected_file())
         self.file_tree.bind("<Button-3>", self._show_file_context_menu)
+        self.file_tree.bind("<Button-2>", self._show_file_context_menu)
+        self.file_tree.bind("<Control-Button-1>", self._show_file_context_menu)
 
         self.file_menu = tk.Menu(self.root, tearoff=0)
 
@@ -840,8 +870,28 @@ class LanBeamDesktopApp:
         self.file_tree.tag_configure("odd", background=c["row_alt"])
 
         self.btn_theme.configure(text="☀" if self.theme_name == "dark" else "☾")
+        self._sync_search_placeholder_visual()
         self._draw_logo()
         self._update_status_badge()
+
+    def _sync_search_placeholder_visual(self) -> None:
+        c = self._c
+        if self._search_is_placeholder:
+            self.var_search.set(self._tr("search_ph"))
+            self.ent_search.configure(fg=c["muted"])
+        else:
+            self.ent_search.configure(fg=c["ink"])
+
+    def _on_search_focus_in(self, _event: Any = None) -> None:
+        if self._search_is_placeholder:
+            self._search_is_placeholder = False
+            self.var_search.set("")
+            self.ent_search.configure(fg=self._c["ink"])
+
+    def _on_search_focus_out(self, _event: Any = None) -> None:
+        if not self.var_search.get().strip():
+            self._search_is_placeholder = True
+            self._sync_search_placeholder_visual()
 
     def _apply_language(self) -> None:
         self.btn_lang.configure(text=self.lang.upper())
@@ -880,6 +930,7 @@ class LanBeamDesktopApp:
         self.file_menu.add_separator()
         self.file_menu.add_command(label=self._tr("ctx_delete"), command=self._delete_selected_file)
 
+        self._sync_search_placeholder_visual()
         self._update_status_badge()
         self._refresh_stats()
 
@@ -944,18 +995,26 @@ class LanBeamDesktopApp:
     def _apply_live_settings(self) -> None:
         if not self.controller.is_running:
             return
-        pin = self.var_pin_value.get().strip() if self.var_pin_enabled.get() else None
+        raw_pin = self.var_pin_value.get().strip()[:32]
+        if raw_pin != self.var_pin_value.get().strip():
+            self.var_pin_value.set(raw_pin)
+
+        pin: str | None = raw_pin if self.var_pin_enabled.get() else None
         if self.var_pin_enabled.get() and not pin:
-            pin = generate_pin(4)
+            # If user accidentally cleared PIN while lock is already active, restore current PIN
+            existing = self.controller.server.auth.pin if self.controller.server else None
+            pin = existing or generate_pin(4)
             self.var_pin_value.set(pin)
 
-        self.controller.update_settings(
+        changed = self.controller.update_settings(
             storage_dir=Path(self.var_dir.get()),
             pin=pin,
             update_pin=True,
             read_only=self.var_read_only.get(),
             auto_clipboard=self.var_auto_clip.get(),
         )
+        if not changed:
+            return
         self._update_qr_display()
         self._refresh_files()
         self._refresh_stats()
@@ -975,19 +1034,31 @@ class LanBeamDesktopApp:
 
     def _refresh_network_interfaces(self) -> None:
         prev_ip = self._selected_bare_ip()
-        if self.controller.server is not None:
-            self.addresses = self.controller.server.refresh_addresses()
-        else:
-            self.addresses = list_lan_addresses()
-        labels = [f"{a.ip} ({a.interface})" for a in self.addresses]
-        self.ip_combo.configure(values=labels)
-        matched = next((lbl for lbl, a in zip(labels, self.addresses) if a.ip == prev_ip), None)
-        if matched:
-            self.var_ip.set(matched)
-        elif labels:
-            self.var_ip.set(labels[0])
-        self._update_qr_display()
-        self._show_toast(f"IP: {self._selected_bare_ip()}")
+
+        def _worker() -> None:
+            if self.controller.server is not None:
+                addrs = self.controller.server.refresh_addresses()
+            else:
+                addrs = list_lan_addresses()
+
+            def _apply() -> None:
+                self.addresses = addrs
+                labels = [f"{a.ip} ({a.interface})" for a in self.addresses]
+                self.ip_combo.configure(values=labels)
+                matched = next((lbl for lbl, a in zip(labels, self.addresses) if a.ip == prev_ip), None)
+                if matched:
+                    self.var_ip.set(matched)
+                elif labels:
+                    self.var_ip.set(labels[0])
+                self._update_qr_display()
+                self._show_toast(f"IP: {self._selected_bare_ip()}")
+
+            try:
+                self.root.after(0, _apply)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True, name="lanbeam-refresh-net").start()
 
     def _update_qr_display(self) -> None:
         srv = self.controller.server
@@ -998,7 +1069,10 @@ class LanBeamDesktopApp:
         qr_url = srv.build_share_url(ip=ip, include_pin=True)
         self.var_url.set(display_url)
 
-        qr = generate_qr(qr_url)
+        try:
+            qr = generate_qr(qr_url)
+        except ValueError:
+            qr = generate_qr(display_url)
         canvas = self.qr_canvas
         canvas.delete("all")
         canvas_size = 212
@@ -1041,7 +1115,7 @@ class LanBeamDesktopApp:
         self._file_id_map.clear()
         if self.controller.store is None:
             return
-        query = self.var_search.get().strip().lower()
+        query = "" if self._search_is_placeholder else self.var_search.get().strip().lower()
         row_idx = 0
         for item in self.controller.store.list_files():
             if query and query not in item["name"].lower() and query not in item["sender"].lower():
@@ -1090,6 +1164,10 @@ class LanBeamDesktopApp:
         self.messagebox.showinfo(self._tr("help_title"), self._tr("help_body"))
 
     def _clear_texts(self) -> None:
+        if not self._text_id_list:
+            return
+        if not self.messagebox.askyesno(__app_name__, self._tr("clear_texts_confirm")):
+            return
         self.controller.clear_texts()
         self._refresh_texts()
 
@@ -1103,7 +1181,7 @@ class LanBeamDesktopApp:
     def _open_in_browser(self) -> None:
         srv = self.controller.server
         if srv is not None:
-            url = f"http://127.0.0.1:{srv.config.port}"
+            url = f"{srv.scheme}://127.0.0.1:{srv.config.port}"
             if srv.auth.enabled and srv.auth.pin:
                 url += f"/?pin={srv.auth.pin}"
             webbrowser.open(url)
@@ -1154,7 +1232,8 @@ class LanBeamDesktopApp:
     def _show_file_context_menu(self, event: Any) -> None:
         row_id = self.file_tree.identify_row(event.y)
         if row_id:
-            self.file_tree.selection_set(row_id)
+            if row_id not in self.file_tree.selection():
+                self.file_tree.selection_set(row_id)
             self.file_menu.tk_popup(event.x_root, event.y_root)
 
     def _open_selected_file(self) -> None:
@@ -1184,10 +1263,18 @@ class LanBeamDesktopApp:
             self._show_toast(f"Copied: {item['name']}")
 
     def _delete_selected_file(self) -> None:
-        selected = self.file_tree.selection()
+        selected = list(self.file_tree.selection())
         if not selected or self.controller.store is None:
             return
-        self.controller.store.delete_file(selected[0])
+        if len(selected) == 1:
+            name = self._file_id_map.get(selected[0], {}).get("name", selected[0])
+            prompt = self._tr("delete_confirm_one", name=name)
+        else:
+            prompt = self._tr("delete_confirm_many", n=len(selected))
+        if not self.messagebox.askyesno(__app_name__, prompt):
+            return
+        for fid in selected:
+            self.controller.store.delete_file(fid)
         self._refresh_files()
         self._refresh_stats()
 

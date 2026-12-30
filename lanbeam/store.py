@@ -116,7 +116,25 @@ class ShareStore:
         self._texts: list[TextSnippet] = []
         self._subscribers: dict[str, EventSubscriber] = {}
         self._listeners: list[Any] = []
-        self._load_existing_directory()
+        self._load_existing_directory(cleanup_all_temps=True)
+
+    def _cleanup_orphaned_temps(self, max_age_seconds: float | None = None) -> None:
+        """Remove leftover .lanbeam_tmp_* upload temp files from interrupted transfers."""
+        now = time.time()
+        try:
+            entries = list(self.storage_dir.iterdir())
+        except OSError:
+            return
+        for entry in entries:
+            if not entry.name.startswith(".lanbeam_tmp_"):
+                continue
+            try:
+                if not entry.is_file():
+                    continue
+                if max_age_seconds is None or (now - entry.stat().st_mtime) >= max_age_seconds:
+                    secure_delete_temp(entry)
+            except OSError:
+                continue
 
     def _compute_sha256(self, path: Path) -> str:
         digest = hashlib.sha256()
@@ -211,17 +229,37 @@ class ShareStore:
             self.storage_dir = resolved
             # Keep external (unmanaged) files; re-index managed files from new_dir
             self._files = {fid: rec for fid, rec in self._files.items() if not rec.managed}
-            self._load_existing_directory()
+            self._load_existing_directory(cleanup_all_temps=False)
             self._save_persisted_texts()
         self.broadcast("files_reloaded", {"dir": str(resolved)})
 
-    def _load_existing_directory(self) -> None:
-        """Index pre-existing regular files in storage_dir at startup."""
+    def _load_existing_directory(self, *, cleanup_all_temps: bool = False) -> None:
+        """Index pre-existing regular files in storage_dir safely (ignoring broken symlinks)."""
+        self._cleanup_orphaned_temps(max_age_seconds=None if cleanup_all_temps else 1800.0)
+        sortable: list[tuple[float, Path]] = []
+        try:
+            entries = list(self.storage_dir.iterdir())
+        except OSError:
+            entries = []
+        for entry in entries:
+            if entry.name.startswith(".lanbeam_"):
+                continue
+            try:
+                if not entry.is_file():
+                    continue
+                mtime = entry.stat().st_mtime
+                sortable.append((mtime, entry))
+            except OSError:
+                continue
+        sortable.sort(key=lambda item: item[0], reverse=True)
+
         with self._lock:
-            for entry in sorted(self.storage_dir.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
-                if entry.is_file() and not entry.name.startswith(".lanbeam_"):
+            for _, entry in sortable:
+                try:
                     record = self._make_record(entry, sender="Host PC", managed=True)
                     self._files[record.id] = record
+                except OSError:
+                    continue
             if not self._texts:
                 self._load_persisted_texts()
 
@@ -232,12 +270,24 @@ class ShareStore:
             raise FileNotFoundError(f"Shared path not found: {source_path}")
 
         added: list[SharedFile] = []
-        candidates = [resolved] if resolved.is_file() else sorted(p for p in resolved.rglob("*") if p.is_file())
+        if resolved.is_file():
+            candidates = [resolved]
+        else:
+            candidates = []
+            for p in sorted(resolved.rglob("*")):
+                try:
+                    if p.is_file():
+                        candidates.append(p)
+                except OSError:
+                    continue
         with self._lock:
             for file_path in candidates:
                 if any(f.path == file_path for f in self._files.values()):
                     continue
-                record = self._make_record(file_path, sender=sender, managed=False)
+                try:
+                    record = self._make_record(file_path, sender=sender, managed=False)
+                except OSError:
+                    continue
                 record.created_at = time.time()
                 self._files[record.id] = record
                 added.append(record)

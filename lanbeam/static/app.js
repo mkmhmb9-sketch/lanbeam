@@ -48,7 +48,12 @@
       just_now: "Vừa xong",
       mins_ago: "{n} phút trước",
       hours_ago: "{n} giờ trước",
-      delete_confirm: "Xóa mục này khỏi danh sách chia sẻ?",
+      delete_confirm: "Xóa vĩnh viễn tệp này khỏi phiên chia sẻ?",
+      delete_text_confirm: "Xóa ghi chú này?",
+      clear_texts: "Xóa hết",
+      clear_texts_confirm: "Xóa toàn bộ lịch sử văn bản đã chia sẻ?",
+      pin_changed_kick: "Mã PIN máy tính vừa thay đổi. Vui lòng nhập mã PIN mới.",
+      upload_queued: "Đang chờ lượt...",
     },
     en: {
       drop_anywhere: "Drop files anywhere to beam over Wi-Fi",
@@ -94,12 +99,21 @@
       just_now: "Just now",
       mins_ago: "{n}m ago",
       hours_ago: "{n}h ago",
-      delete_confirm: "Remove this item from the shared session?",
+      delete_confirm: "Permanently remove this file from the shared session?",
+      delete_text_confirm: "Delete this text snippet?",
+      clear_texts: "Clear All",
+      clear_texts_confirm: "Clear all shared text snippets?",
+      pin_changed_kick: "Host PIN changed. Please unlock with the new PIN.",
+      upload_queued: "Queued...",
     },
   };
 
+  const MAX_CONCURRENT_UPLOADS = 3;
+  const uploadPendingQueue = [];
+  let activeUploadsCount = 0;
+
   const state = {
-    lang: localStorage.getItem("lanbeam_lang") || (navigator.language?.startsWith("vi") ? "vi" : "vi"),
+    lang: localStorage.getItem("lanbeam_lang") || (navigator.language?.toLowerCase().startsWith("vi") ? "vi" : "en"),
     theme: localStorage.getItem("lanbeam_theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"),
     info: null,
     selectedIp: null,
@@ -265,11 +279,24 @@
     return data;
   }
 
+  function applyReadOnlyUi(readOnly) {
+    if (readOnly) {
+      $("readonly-banner").classList.remove("hidden");
+      $("upload-section").classList.add("hidden");
+      $("text-form").classList.add("hidden");
+    } else {
+      $("readonly-banner").classList.add("hidden");
+      $("upload-section").classList.remove("hidden");
+      $("text-form").classList.remove("hidden");
+    }
+  }
+
   function updateQrDisplay(ip) {
     if (!state.info) return;
     const chosen = ip || state.info.primary_ip;
     state.selectedIp = chosen;
-    const displayUrl = `http://${chosen}:${state.info.port}`;
+    const scheme = state.info.scheme || location.protocol.replace(":", "") || "http";
+    const displayUrl = `${scheme}://${chosen}:${state.info.port}`;
     $("header-url").textContent = displayUrl;
     $("qr-url-text").textContent = displayUrl;
     $("qr-modal-url").textContent = displayUrl;
@@ -296,16 +323,7 @@
     $("pin-gate").classList.add("hidden");
     $("app-shell").classList.remove("hidden");
 
-    // Read-only mode adjustments
-    if (info.read_only) {
-      $("readonly-banner").classList.remove("hidden");
-      $("upload-section").classList.add("hidden");
-      $("text-form").classList.add("hidden");
-    } else {
-      $("readonly-banner").classList.add("hidden");
-      $("upload-section").classList.remove("hidden");
-      $("text-form").classList.remove("hidden");
-    }
+    applyReadOnlyUi(Boolean(info.read_only));
 
     // Network interface switcher if multiple LAN IPs exist
     const ipSelect = $("ip-select");
@@ -361,6 +379,38 @@
       try {
         const d = JSON.parse(ev.data);
         $("peers-count").textContent = String(Math.max(1, d.count || 1));
+      } catch {}
+    });
+
+    es.addEventListener("auth_changed", () => {
+      es.close();
+      state.eventSource = null;
+      $("sse-dot").classList.remove("online");
+      $("app-shell").classList.add("hidden");
+      $("pin-gate").classList.remove("hidden");
+      $("pin-error").textContent = t("pin_changed_kick");
+      $("pin-error").classList.remove("hidden");
+      $("pin-input").focus();
+      showToast(t("pin_changed_kick"), true);
+    });
+
+    es.addEventListener("files_reloaded", async () => {
+      try {
+        const filesRes = await apiJson("/api/files");
+        state.files = filesRes.files || [];
+        renderFiles();
+      } catch {}
+    });
+
+    es.addEventListener("settings_updated", (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (state.info && typeof d.read_only === "boolean") {
+          state.info.read_only = d.read_only;
+          applyReadOnlyUi(d.read_only);
+          renderFiles();
+          renderTexts();
+        }
       } catch {}
     });
 
@@ -549,7 +599,12 @@
   function renderTexts() {
     const listEl = $("text-list");
     const emptyEl = $("texts-empty");
+    const clearBtn = $("clear-texts-btn");
+    const readOnly = Boolean(state.info?.read_only);
     $("texts-count").textContent = String(state.texts.length);
+    if (clearBtn) {
+      clearBtn.classList.toggle("hidden", readOnly || state.texts.length === 0);
+    }
 
     listEl.innerHTML = "";
     if (state.texts.length === 0) {
@@ -558,7 +613,6 @@
     }
     emptyEl.classList.add("hidden");
 
-    const readOnly = Boolean(state.info?.read_only);
     const frag = document.createDocumentFragment();
 
     for (const item of state.texts) {
@@ -615,7 +669,16 @@
     })[ch]);
   }
 
-  // --- Uploads (Streaming Raw Body with Live Progress & Speed) -------------
+  // --- Uploads (Streaming Raw Body with Bounded Concurrency, Speed & Cancel) ---
+
+  function drainUploadQueue() {
+    while (activeUploadsCount < MAX_CONCURRENT_UPLOADS && uploadPendingQueue.length > 0) {
+      const task = uploadPendingQueue.shift();
+      if (!task || task.cancelled) continue;
+      activeUploadsCount += 1;
+      task.start();
+    }
+  }
 
   function uploadFiles(fileList) {
     if (!fileList || fileList.length === 0 || state.info?.read_only) return;
@@ -629,7 +692,7 @@
         <div class="upload-item-top">
           <span class="upload-name">${escapeHtml(file.name)}</span>
           <div class="upload-right">
-            <span class="upload-meta">${t("uploading")}</span>
+            <span class="upload-meta">${t("upload_queued")}</span>
             <button type="button" class="upload-cancel" aria-label="Cancel" title="Cancel">✕</button>
           </div>
         </div>
@@ -640,81 +703,118 @@
       const metaEl = itemEl.querySelector(".upload-meta");
       const fillEl = itemEl.querySelector(".progress-fill");
       const cancelBtn = itemEl.querySelector(".upload-cancel");
-      const startedAt = performance.now();
 
-      const xhr = new XMLHttpRequest();
-      xhr.open("POST", "/api/upload");
-      xhr.withCredentials = true;
-      xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
-      xhr.setRequestHeader("X-Filename", encodeURIComponent(file.name));
+      let xhr = null;
+      const task = {
+        cancelled: false,
+        start() {
+          if (task.cancelled) {
+            activeUploadsCount = Math.max(0, activeUploadsCount - 1);
+            drainUploadQueue();
+            return;
+          }
+          const startedAt = performance.now();
+          metaEl.textContent = t("uploading");
 
-      cancelBtn.addEventListener("click", () => {
-        xhr.abort();
-      });
+          xhr = new XMLHttpRequest();
+          xhr.open("POST", "/api/upload");
+          xhr.withCredentials = true;
+          xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+          xhr.setRequestHeader("X-Filename", encodeURIComponent(file.name));
 
-      xhr.upload.onprogress = (ev) => {
-        if (!ev.lengthComputable) return;
-        const pct = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
-        fillEl.style.width = `${pct}%`;
-        const elapsedSec = Math.max(0.1, (performance.now() - startedAt) / 1000);
-        const bytesPerSec = ev.loaded / elapsedSec;
-        const remainingSec = bytesPerSec > 0 ? Math.ceil((ev.total - ev.loaded) / bytesPerSec) : 0;
-        const eta = remainingSec > 1 ? ` · ~${remainingSec}s` : "";
-        metaEl.textContent = `${pct}% · ${formatBytes(bytesPerSec)}/s${eta}`;
+          const finishSlot = () => {
+            activeUploadsCount = Math.max(0, activeUploadsCount - 1);
+            drainUploadQueue();
+          };
+
+          xhr.upload.onprogress = (ev) => {
+            if (!ev.lengthComputable) return;
+            const pct = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
+            fillEl.style.width = `${pct}%`;
+            const elapsedSec = Math.max(0.1, (performance.now() - startedAt) / 1000);
+            const bytesPerSec = ev.loaded / elapsedSec;
+            const remainingSec = bytesPerSec > 0 ? Math.ceil((ev.total - ev.loaded) / bytesPerSec) : 0;
+            const eta = remainingSec > 1 ? ` · ~${remainingSec}s` : "";
+            metaEl.textContent = `${pct}% · ${formatBytes(bytesPerSec)}/s${eta}`;
+          };
+
+          xhr.onload = () => {
+            cancelBtn.remove();
+            finishSlot();
+            if (xhr.status >= 200 && xhr.status < 300) {
+              itemEl.classList.add("done");
+              fillEl.style.width = "100%";
+              metaEl.textContent = t("upload_done");
+              try {
+                const res = JSON.parse(xhr.responseText);
+                if (res.file && !state.files.some((f) => f.id === res.file.id)) {
+                  state.files.unshift(res.file);
+                  renderFiles();
+                }
+              } catch {}
+              setTimeout(() => {
+                itemEl.remove();
+                if (!queueEl.children.length) queueEl.classList.add("hidden");
+              }, 2200);
+            } else {
+              itemEl.classList.add("error");
+              let msg = t("upload_failed");
+              try {
+                msg = JSON.parse(xhr.responseText).error || msg;
+              } catch {}
+              metaEl.textContent = msg;
+              showToast(msg, true);
+            }
+          };
+
+          xhr.onabort = () => {
+            cancelBtn.remove();
+            finishSlot();
+            itemEl.classList.add("error");
+            metaEl.textContent = t("upload_cancelled");
+            setTimeout(() => {
+              itemEl.remove();
+              if (!queueEl.children.length) queueEl.classList.add("hidden");
+            }, 1200);
+          };
+
+          xhr.onerror = () => {
+            cancelBtn.remove();
+            finishSlot();
+            itemEl.classList.add("error");
+            metaEl.textContent = t("upload_failed");
+            showToast(t("upload_failed"), true);
+          };
+
+          xhr.send(file);
+        },
       };
 
-      xhr.onload = () => {
-        cancelBtn.remove();
-        if (xhr.status >= 200 && xhr.status < 300) {
-          itemEl.classList.add("done");
-          fillEl.style.width = "100%";
-          metaEl.textContent = t("upload_done");
-          try {
-            const res = JSON.parse(xhr.responseText);
-            if (res.file && !state.files.some((f) => f.id === res.file.id)) {
-              state.files.unshift(res.file);
-              renderFiles();
-            }
-          } catch {}
+      cancelBtn.addEventListener("click", () => {
+        task.cancelled = true;
+        if (xhr) {
+          xhr.abort();
+        } else {
+          cancelBtn.remove();
+          itemEl.classList.add("error");
+          metaEl.textContent = t("upload_cancelled");
           setTimeout(() => {
             itemEl.remove();
             if (!queueEl.children.length) queueEl.classList.add("hidden");
-          }, 2200);
-        } else {
-          itemEl.classList.add("error");
-          let msg = t("upload_failed");
-          try {
-            msg = JSON.parse(xhr.responseText).error || msg;
-          } catch {}
-          metaEl.textContent = msg;
-          showToast(msg, true);
+          }, 900);
         }
-      };
+      });
 
-      xhr.onabort = () => {
-        cancelBtn.remove();
-        itemEl.classList.add("error");
-        metaEl.textContent = t("upload_cancelled");
-        setTimeout(() => {
-          itemEl.remove();
-          if (!queueEl.children.length) queueEl.classList.add("hidden");
-        }, 1200);
-      };
-
-      xhr.onerror = () => {
-        cancelBtn.remove();
-        itemEl.classList.add("error");
-        metaEl.textContent = t("upload_failed");
-        showToast(t("upload_failed"), true);
-      };
-
-      xhr.send(file);
+      uploadPendingQueue.push(task);
     });
+
+    drainUploadQueue();
   }
 
   // --- Actions -------------------------------------------------------------
 
   async function deleteFile(fileId) {
+    if (!window.confirm(t("delete_confirm"))) return;
     try {
       await apiJson(`/api/files/${encodeURIComponent(fileId)}`, { method: "DELETE" });
       state.files = state.files.filter((f) => f.id !== fileId);
@@ -725,9 +825,22 @@
   }
 
   async function deleteText(textId) {
+    if (!window.confirm(t("delete_text_confirm"))) return;
     try {
       await apiJson(`/api/texts/${encodeURIComponent(textId)}`, { method: "DELETE" });
       state.texts = state.texts.filter((x) => x.id !== textId);
+      renderTexts();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function clearAllTexts() {
+    if (state.texts.length === 0) return;
+    if (!window.confirm(t("clear_texts_confirm"))) return;
+    try {
+      await apiJson("/api/texts", { method: "DELETE" });
+      state.texts = [];
       renderTexts();
     } catch (err) {
       showToast(err.message, true);
@@ -806,6 +919,12 @@
       applyI18n();
     });
 
+    // Clear all texts
+    const clearTextsBtn = $("clear-texts-btn");
+    if (clearTextsBtn) {
+      clearTextsBtn.addEventListener("click", clearAllTexts);
+    }
+
     // Copy URL buttons
     const copyCurrentUrl = async () => {
       const url = $("qr-url-text").textContent;
@@ -846,8 +965,8 @@
         });
         $("pin-input").value = "";
         await boot();
-      } catch {
-        $("pin-error").textContent = t("pin_wrong");
+      } catch (err) {
+        $("pin-error").textContent = err.status === 429 ? err.message : t("pin_wrong");
         $("pin-error").classList.remove("hidden");
         $("pin-input").select();
       }
