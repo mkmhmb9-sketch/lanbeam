@@ -11,8 +11,8 @@ dependencies:
     sdk: flutter
   material_ui: ^1.1.0
   cupertino_icons: ^1.0.8
-  file_picker: ^8.1.7
-  mobile_scanner: ^6.0.2
+  file_picker: ^13.6.0
+  mobile_scanner: ^7.0.0
   path_provider: ^2.1.5
   shared_preferences: ^2.3.5
 

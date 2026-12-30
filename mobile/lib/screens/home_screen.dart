@@ -153,10 +153,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _pickAndUploadFiles() async {
     final vi = widget.isVietnamese;
-    final picked = await FilePicker.platform.pickFiles(allowMultiple: true);
-    if (picked == null || picked.files.isEmpty) return;
+    final picked = await FilePicker.pickFiles();
+    if (picked.isEmpty) return;
 
-    for (final pf in picked.files) {
+    for (final pf in picked) {
       if (pf.path == null) continue;
       final file = File(pf.path!);
       final watch = Stopwatch()..start();
