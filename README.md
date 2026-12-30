@@ -8,14 +8,14 @@
 
 ## Tải về & Cài đặt ngay (Releases)
 
-Vào trang **[GitHub Releases (Bản mới nhất `v1.0.0`)](https://github.com/mkmhmb9-sketch/lanbeam/releases/latest)** để tải sẵn tệp cài đặt, không cần cài Python hay Flutter:
+Vào trang **[GitHub Releases (Bản mới nhất `v1.1.0`)](https://github.com/mkmhmb9-sketch/lanbeam/releases/latest)** để tải sẵn tệp cài đặt, không cần cài Python hay Flutter:
 
 | Thiết bị | Tệp tải về trong Releases | Cách dùng |
 |---|---|---|
-| **Windows (PC)** | `LanBeam-v1.0.0-Windows.exe` | Nhấp đúp để chạy ngay |
-| **Android (Điện thoại)** | `LanBeam-v1.0.0-Android.apk` | Mở tệp `.apk` để cài app |
-| **macOS** | `LanBeam-v1.0.0-macOS.zip` | Giải nén và mở `LanBeam.app` |
-| **Linux** | `LanBeam-v1.0.0-Linux` | `chmod +x` rồi chạy trực tiếp |
+| **Windows (PC)** | `LanBeam-v1.1.0-Windows.exe` | Nhấp đúp để chạy ngay (có icon LanBeam) |
+| **Android (Khuyên dùng)** | `LanBeam-v1.1.0-Android-arm64.apk` | Bản gọn nhẹ (~22–26 MB) cho hầu hết điện thoại Android |
+| **Android (Máy cũ 32-bit)** | `LanBeam-v1.1.0-Android-universal.apk` | Bản đa kiến trúc dự phòng |
+| **Linux (x64)** | `LanBeam-v1.1.0-Linux` | `chmod +x` rồi chạy trực tiếp |
 | **iPhone / iPad** | Không cần tải (Quét QR) | Mở camera quét QR trên PC → *Thêm vào MH chính* |
 
 ---
@@ -23,12 +23,14 @@ Vào trang **[GitHub Releases (Bản mới nhất `v1.0.0`)](https://github.com/
 ## Bộ ứng dụng bao gồm
 
 1. **LanBeam Desktop App** (`lanbeam/gui.py`, `lanbeam_app.py`) — Cửa sổ phần mềm máy tính trực quan (Windows / macOS / Linux, dùng Tkinter có sẵn — **0 thư viện phụ thuộc**):
-   - Hỗ trợ **HiDPI** sắc nét, chuyển đổi **Sáng / Tối** và **Tiếng Việt / English**, tìm kiếm tệp tức thì, menu chuột phải và phím tắt (`Ctrl+O`, `F5`, `Delete`).
-   - Hiển thị **mã QR trực tiếp trên cửa sổ**, nút **Gửi Clipboard** 1 chạm, thêm tệp/thư mục không giật lag (băm SHA-256 chạy nền), khóa **mã PIN**, chế độ **chỉ đọc**.
-   - Kèm script nhấp đúp ([LanBeam-Windows.bat](launchers/LanBeam-Windows.bat), [LanBeam-macOS.command](launchers/LanBeam-macOS.command)) và GitHub Actions tự đóng gói thành `.exe` / `.app`.
+   - Hỗ trợ **HiDPI** sắc nét, chuyển đổi **Sáng / Tối** và **Tiếng Việt / English**, tìm kiếm tệp tức thì, menu chuột phải, phím tắt (`Ctrl+O`, `F5`, `Delete`) và hộp trợ giúp tường lửa (`?`).
+   - Hiển thị **mã QR trực tiếp trên cửa sổ**, nút **Gửi Clipboard** 1 chạm, **lưu lịch sử văn bản bền vững**, đổi **mã PIN / Chỉ đọc / thư mục lưu** tức thì mà không làm mất tệp đang chia sẻ.
+   - Kèm script nhấp đúp ([LanBeam-Windows.bat](launchers/LanBeam-Windows.bat), [LanBeam-macOS.command](launchers/LanBeam-macOS.command)) và GitHub Actions tự đóng gói thành `.exe` có icon riêng.
 2. **LanBeam Mobile App** (`mobile/`) — Ứng dụng điện thoại gốc viết bằng **Flutter (Android & iOS)**:
-   - **Tự động quét tìm máy tính trên cùng Wi-Fi** (LAN Radar qua `/api/ping`) để kết nối chỉ bằng 1 chạm — bên cạnh **camera quét mã QR** (`mobile_scanner`).
-   - Xem **ảnh thu nhỏ (thumbnail)** & phóng to ảnh trực tiếp trong app, lọc theo danh mục (*Ảnh / Video / Tài liệu*), gửi/tải nhiều tệp kèm tốc độ thực (`MB/s`), nút **Dán & Gửi Clipboard** 1 chạm và tự động kết nối lại SSE.
+   - **Tự động dò tìm máy tính tức thì qua UDP Broadcast (<100ms)** ở mọi cổng (kèm quét dự phòng `/api/ping`) và tích hợp **camera quét mã QR** (`mobile_scanner`).
+   - **Lưu tệp trực tiếp vào Thư viện & Downloads công khai** (`Pictures/LanBeam`, `Movies/LanBeam`, `Download/LanBeam`) kèm nút **Mở** ngay sau khi tải.
+   - **Android Share Sheet ("Chia sẻ → LanBeam")**: Chia sẻ ảnh, video, tài liệu hoặc link từ bất kỳ ứng dụng nào sang LanBeam để gửi về máy tính trong 1 chạm.
+   - Xem **ảnh thu nhỏ (thumbnail)** & phóng to ảnh trực tiếp trong app, lọc theo danh mục, hiển thị tốc độ `MB/s`, nút **Dán & Gửi Clipboard** 1 chạm và tự động kết nối lại SSE.
 3. **Chế độ quét QR không cần cài app (PWA + CLI)** (`lanbeam.py`):
    - Tối ưu tốc độ truyền với khối 256 KB, nén Gzip + ETag cache, hỗ trợ **dán ảnh chụp màn hình trực tiếp (`Ctrl+V`)**, hủy tải lên giữa chừng, lọc danh mục và xem ảnh thumbnail ngay trên trình duyệt.
 

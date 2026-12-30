@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'screens/connect_screen.dart';
+import 'state/app_settings.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -16,46 +16,19 @@ class LanBeamMobileApp extends StatefulWidget {
 }
 
 class _LanBeamMobileAppState extends State<LanBeamMobileApp> {
-  static const _prefLang = 'lanbeam_pref_vi';
-  static const _prefDark = 'lanbeam_pref_dark';
   static const _brandBlue = Color(0xFF1B5FE6);
-
-  bool _isVietnamese = true;
-  bool _isDark = false;
+  final AppSettings _settings = AppSettings();
 
   @override
   void initState() {
     super.initState();
-    _loadPrefs();
+    _settings.load();
   }
 
-  Future<void> _loadPrefs() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (!mounted) return;
-      setState(() {
-        _isVietnamese = prefs.getBool(_prefLang) ?? true;
-        _isDark = prefs.getBool(_prefDark) ?? false;
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _toggleLanguage() async {
-    final next = !_isVietnamese;
-    setState(() => _isVietnamese = next);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_prefLang, next);
-    } catch (_) {}
-  }
-
-  Future<void> _toggleTheme() async {
-    final next = !_isDark;
-    setState(() => _isDark = next);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_prefDark, next);
-    } catch (_) {}
+  @override
+  void dispose() {
+    _settings.dispose();
+    super.dispose();
   }
 
   ThemeData _buildTheme(Brightness brightness) {
@@ -85,18 +58,18 @@ class _LanBeamMobileAppState extends State<LanBeamMobileApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'LanBeam',
-      debugShowCheckedModeBanner: false,
-      themeMode: _isDark ? ThemeMode.dark : ThemeMode.light,
-      theme: _buildTheme(Brightness.light),
-      darkTheme: _buildTheme(Brightness.dark),
-      home: ConnectScreen(
-        isVietnamese: _isVietnamese,
-        onToggleLanguage: _toggleLanguage,
-        isDark: _isDark,
-        onToggleTheme: _toggleTheme,
-      ),
+    return ListenableBuilder(
+      listenable: _settings,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'LanBeam',
+          debugShowCheckedModeBanner: false,
+          themeMode: _settings.isDark ? ThemeMode.dark : ThemeMode.light,
+          theme: _buildTheme(Brightness.light),
+          darkTheme: _buildTheme(Brightness.dark),
+          home: ConnectScreen(settings: _settings),
+        );
+      },
     );
   }
 }

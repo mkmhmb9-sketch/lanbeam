@@ -98,6 +98,16 @@ STRINGS: dict[str, dict[str, str]] = {
         "files_added": "Đã thêm {n} tệp vào phiên chia sẻ.",
         "new_file_toast": "Tệp mới từ thiết bị khác:",
         "new_text_toast": "Văn bản mới đã đồng bộ!",
+        "clear_texts": "Xóa hết",
+        "settings_saved": "Đã áp dụng cài đặt mới (giữ nguyên tệp & văn bản).",
+        "help_title": "Trợ giúp kết nối Wi-Fi & Tường lửa",
+        "help_body": (
+            "1. Đảm bảo máy tính và điện thoại kết nối CÙNG một mạng Wi-Fi.\n"
+            "2. Nếu điện thoại không mở được địa chỉ LAN:\n"
+            "   • Windows: Mở Windows Security → Firewall & network protection → Allow an app through firewall → Tích chọn LanBeam (Private).\n"
+            "   • Linux (UFW): Chạy lệnh `sudo ufw allow 8765/tcp` và `sudo ufw allow 45876/udp`.\n"
+            "3. Nếu máy tính có nhiều card mạng (VPN / Docker / VirtualBox), hãy chọn đúng IP Wi-Fi ở mục Card mạng."
+        ),
         "stats_fmt": "{files} tệp · {size} · {peers} thiết bị đang kết nối",
     },
     "en": {
@@ -141,6 +151,16 @@ STRINGS: dict[str, dict[str, str]] = {
         "files_added": "Added {n} file(s) to share session.",
         "new_file_toast": "New file received:",
         "new_text_toast": "New text synced!",
+        "clear_texts": "Clear All",
+        "settings_saved": "Updated settings live (files & text preserved).",
+        "help_title": "Wi-Fi & Firewall Help",
+        "help_body": (
+            "1. Make sure your computer and phone are on the SAME Wi-Fi network.\n"
+            "2. If your phone cannot reach the LAN URL:\n"
+            "   • Windows: Open Windows Security → Firewall → Allow an app → Enable LanBeam (Private).\n"
+            "   • Linux (UFW): Run `sudo ufw allow 8765/tcp` and `sudo ufw allow 45876/udp`.\n"
+            "3. If your PC has VPN/Docker/VM adapters, pick your Wi-Fi IP under Adapter."
+        ),
         "stats_fmt": "{files} files · {size} · {peers} connected peer(s)",
     },
 }
@@ -254,6 +274,39 @@ class DesktopController:
         if thread is not None and thread.is_alive():
             thread.join(timeout=2.0)
 
+    def update_settings(
+        self,
+        *,
+        storage_dir: Path | None = None,
+        pin: str | None = None,
+        update_pin: bool = False,
+        read_only: bool | None = None,
+        auto_clipboard: bool | None = None,
+    ) -> None:
+        """Update server settings live in-place without losing shared files or text history."""
+        with self._lock:
+            if self.server is None or self.store is None:
+                if storage_dir is not None:
+                    self.storage_dir = storage_dir.expanduser().resolve()
+                return
+            self.server.update_settings(
+                pin=pin,
+                update_pin=update_pin,
+                read_only=read_only,
+                auto_clipboard=auto_clipboard,
+            )
+            if storage_dir is not None:
+                resolved = storage_dir.expanduser().resolve()
+                if resolved != self.storage_dir:
+                    self.storage_dir = resolved
+                    self.server.config.storage_dir = resolved
+                    self.store.set_storage_dir(resolved)
+
+    def clear_texts(self) -> int:
+        if self.store is None:
+            return 0
+        return self.store.clear_texts()
+
     def share_paths(self, paths: list[Path]) -> int:
         if self.store is None:
             return 0
@@ -293,6 +346,15 @@ class LanBeamDesktopApp:
         self.root.title(f"{__app_name__} Desktop v{__version__} — Wi-Fi AirDrop")
         self.root.geometry("1040x700")
         self.root.minsize(860, 580)
+        try:
+            from .server import STATIC_DIR
+
+            icon_png = STATIC_DIR / "icon-192.png"
+            if icon_png.is_file():
+                self._window_icon = tk.PhotoImage(file=str(icon_png))
+                self.root.iconphoto(True, self._window_icon)
+        except Exception:
+            pass
 
         self.controller = DesktopController(on_event=self._on_store_event)
         self.addresses: list[NetworkAddress] = list_lan_addresses()
@@ -415,7 +477,10 @@ class LanBeamDesktopApp:
         self.btn_lang.pack(side="left", padx=(0, 6))
 
         self.btn_theme = ttk.Button(ctrl_col, text="☾", width=3, style="Secondary.TButton", command=self._toggle_theme)
-        self.btn_theme.pack(side="left")
+        self.btn_theme.pack(side="left", padx=(0, 6))
+
+        self.btn_help = ttk.Button(ctrl_col, text="?", width=3, style="Secondary.TButton", command=self._show_help)
+        self.btn_help.pack(side="left")
 
         # --- Main Two-Column Body ---
         self.body = tk.Frame(self.root, padx=18, pady=16)
@@ -510,12 +575,14 @@ class LanBeamDesktopApp:
             pin_row,
             variable=self.var_pin_enabled,
             style="Card.TCheckbutton",
-            command=self._start_or_restart_server,
+            command=self._apply_live_settings,
         )
         self.chk_pin.pack(side="left")
 
         self.ent_pin = tk.Entry(pin_row, textvariable=self.var_pin_value, width=7, font=(self._mono_family, 10, "bold"), justify="center", relief="solid", bd=1)
         self.ent_pin.pack(side="left", padx=(6, 4), ipady=2)
+        self.ent_pin.bind("<Return>", lambda _e: self._apply_live_settings())
+        self.ent_pin.bind("<FocusOut>", lambda _e: self._apply_live_settings())
         self._entries.append(self.ent_pin)
 
         self.btn_regen_pin = ttk.Button(pin_row, style="Secondary.TButton", command=self._regen_pin)
@@ -525,7 +592,7 @@ class LanBeamDesktopApp:
             cfg_card,
             variable=self.var_read_only,
             style="Card.TCheckbutton",
-            command=self._start_or_restart_server,
+            command=self._apply_live_settings,
         )
         self.chk_ro.pack(anchor="w", pady=3)
 
@@ -533,7 +600,7 @@ class LanBeamDesktopApp:
             cfg_card,
             variable=self.var_auto_clip,
             style="Card.TCheckbutton",
-            command=self._start_or_restart_server,
+            command=self._apply_live_settings,
         )
         self.chk_clip.pack(anchor="w", pady=3)
 
@@ -609,8 +676,11 @@ class LanBeamDesktopApp:
         self.lbl_text_title.pack(side="left")
         self._card_labels.append((self.lbl_text_title, "ink"))
 
+        self.btn_clear_texts = ttk.Button(text_hdr, style="Secondary.TButton", command=self._clear_texts)
+        self.btn_clear_texts.pack(side="right")
+
         self.btn_send_clip = ttk.Button(text_hdr, style="Secondary.TButton", command=self._send_host_clipboard)
-        self.btn_send_clip.pack(side="right")
+        self.btn_send_clip.pack(side="right", padx=(0, 6))
 
         composer = tk.Frame(text_card)
         composer.pack(fill="x", pady=(0, 8))
@@ -791,6 +861,7 @@ class LanBeamDesktopApp:
         self.lbl_text_title.configure(text=self._tr("text_title"))
         self.btn_send_text.configure(text=self._tr("send_text"))
         self.btn_send_clip.configure(text=self._tr("send_clip"))
+        self.btn_clear_texts.configure(text=self._tr("clear_texts"))
         self.btn_copy_text.configure(text=self._tr("copy_sel"))
         self.lbl_text_hint.configure(text=self._tr("text_hint"))
 
@@ -862,6 +933,26 @@ class LanBeamDesktopApp:
         self._refresh_texts()
         self._refresh_stats()
 
+    def _apply_live_settings(self) -> None:
+        if not self.controller.is_running:
+            return
+        pin = self.var_pin_value.get().strip() if self.var_pin_enabled.get() else None
+        if self.var_pin_enabled.get() and not pin:
+            pin = generate_pin(4)
+            self.var_pin_value.set(pin)
+
+        self.controller.update_settings(
+            storage_dir=Path(self.var_dir.get()),
+            pin=pin,
+            update_pin=True,
+            read_only=self.var_read_only.get(),
+            auto_clipboard=self.var_auto_clip.get(),
+        )
+        self._update_qr_display()
+        self._refresh_files()
+        self._refresh_stats()
+        self._show_toast(self._tr("settings_saved"))
+
     def _toggle_server(self) -> None:
         if self.controller.is_running:
             self.controller.stop()
@@ -900,12 +991,12 @@ class LanBeamDesktopApp:
 
     def _on_store_event(self, event_type: str, data: dict[str, Any]) -> None:
         def _apply() -> None:
-            if event_type in {"file_added", "file_deleted", "file_updated"}:
+            if event_type in {"file_added", "file_deleted", "file_updated", "files_reloaded"}:
                 self._refresh_files()
                 self._refresh_stats()
                 if event_type == "file_added" and data.get("name"):
                     self._show_toast(f"{self._tr('new_file_toast')} {data['name']}")
-            elif event_type in {"text_added", "text_deleted"}:
+            elif event_type in {"text_added", "text_deleted", "texts_cleared"}:
                 self._refresh_texts()
                 if event_type == "text_added":
                     self._show_toast(self._tr("new_text_toast"))
@@ -967,6 +1058,13 @@ class LanBeamDesktopApp:
 
     # --- User Actions -------------------------------------------------------
 
+    def _show_help(self) -> None:
+        self.messagebox.showinfo(self._tr("help_title"), self._tr("help_body"))
+
+    def _clear_texts(self) -> None:
+        self.controller.clear_texts()
+        self._refresh_texts()
+
     def _copy_url(self) -> None:
         url = self.var_url.get()
         if url and url != "—":
@@ -986,7 +1084,7 @@ class LanBeamDesktopApp:
         chosen = self.filedialog.askdirectory(initialdir=self.var_dir.get())
         if chosen:
             self.var_dir.set(chosen)
-            self._start_or_restart_server()
+            self._apply_live_settings()
 
     def _open_save_dir(self) -> None:
         target = Path(self.var_dir.get())
@@ -996,7 +1094,7 @@ class LanBeamDesktopApp:
     def _regen_pin(self) -> None:
         self.var_pin_value.set(generate_pin(4))
         if self.var_pin_enabled.get():
-            self._start_or_restart_server()
+            self._apply_live_settings()
 
     def _share_paths_async(self, paths: list[Path]) -> None:
         def _worker() -> None:

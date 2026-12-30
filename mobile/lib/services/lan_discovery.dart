@@ -18,12 +18,16 @@ class DiscoveredComputer {
   String get url => 'http://$ip:$port';
 }
 
-/// Scans the phone's local private IPv4 /24 subnet for running LanBeam servers via /api/ping.
+/// Discovers running LanBeam computers over Wi-Fi using instant UDP broadcast
+/// (works on ANY TCP port in <100ms), falling back to /api/ping subnet scanning.
 class LanDiscoveryService {
+  static const int discoveryUdpPort = 45876;
+  static const String discoveryMagic = 'LANBEAM_DISCOVER';
+
   static Future<DiscoveredComputer?> probeHost(
     String ip, {
     int port = 8765,
-    Duration timeout = const Duration(milliseconds: 320),
+    Duration timeout = const Duration(milliseconds: 300),
   }) async {
     final client = HttpClient()..connectionTimeout = timeout;
     try {
@@ -76,15 +80,99 @@ class LanDiscoveryService {
     return prefixes.toList();
   }
 
-  /// Stream discovered LanBeam computers on the same Wi-Fi subnet with bounded concurrency.
+  /// Phase 1: Instant UDP broadcast discovery (<100ms, discovers computers on ANY port).
+  static Stream<DiscoveredComputer> discoverViaUdp({
+    int udpPort = discoveryUdpPort,
+    Duration listenDuration = const Duration(milliseconds: 900),
+    List<String>? extraTargets,
+  }) {
+    final controller = StreamController<DiscoveredComputer>();
+    RawDatagramSocket? socket;
+    Timer? timer;
+
+    () async {
+      try {
+        socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+        socket!.broadcastEnabled = true;
+
+        final seen = <String>{};
+        socket!.listen((event) {
+          if (event != RawSocketEvent.read) return;
+          final datagram = socket?.receive();
+          if (datagram == null) return;
+          try {
+            final text = utf8.decode(datagram.data);
+            final json = jsonDecode(text);
+            if (json is Map<String, dynamic> && json['app'] == 'LanBeam') {
+              final ip = datagram.address.address;
+              final port = (json['port'] as num?)?.toInt() ?? 8765;
+              final key = '$ip:$port';
+              if (seen.add(key) && !controller.isClosed) {
+                controller.add(
+                  DiscoveredComputer(
+                    hostName: (json['host_name'] ?? ip).toString(),
+                    ip: ip,
+                    port: port,
+                    pinRequired: json['pin_required'] == true,
+                  ),
+                );
+              }
+            }
+          } catch (_) {}
+        });
+
+        final targets = <String>{'255.255.255.255', ...?extraTargets};
+        final prefixes = await _localSubnetPrefixes();
+        for (final prefix in prefixes) {
+          targets.add('$prefix.255');
+        }
+
+        final packet = utf8.encode(discoveryMagic);
+        for (int attempt = 0; attempt < 2; attempt++) {
+          for (final target in targets) {
+            try {
+              socket?.send(packet, InternetAddress(target), udpPort);
+            } catch (_) {}
+          }
+          if (attempt == 0) {
+            await Future<void>.delayed(const Duration(milliseconds: 220));
+          }
+        }
+
+        timer = Timer(listenDuration, () {
+          socket?.close();
+          if (!controller.isClosed) controller.close();
+        });
+      } catch (_) {
+        socket?.close();
+        if (!controller.isClosed) await controller.close();
+      }
+    }();
+
+    controller.onCancel = () {
+      timer?.cancel();
+      socket?.close();
+    };
+
+    return controller.stream;
+  }
+
+  /// Combined discovery: instant UDP broadcast first, then HTTP /api/ping subnet fallback.
   static Stream<DiscoveredComputer> discover({
     int port = 8765,
     int batchSize = 32,
   }) async* {
-    final prefixes = await _localSubnetPrefixes();
-    if (prefixes.isEmpty) return;
-
     final seen = <String>{};
+
+    // 1. Fast UDP broadcast (finds LanBeam on any TCP port in <1s)
+    await for (final device in discoverViaUdp()) {
+      if (seen.add(device.url)) {
+        yield device;
+      }
+    }
+
+    // 2. Fallback HTTP /api/ping sweep if router isolates UDP broadcasts
+    final prefixes = await _localSubnetPrefixes();
     for (final prefix in prefixes) {
       for (int start = 1; start <= 254; start += batchSize) {
         final end = (start + batchSize - 1).clamp(1, 254);

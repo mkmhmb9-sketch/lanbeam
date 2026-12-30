@@ -24,6 +24,7 @@ from typing import Any
 
 from . import __app_name__, __version__
 from .clipboard import copy_to_system_clipboard
+from .discovery import UdpDiscoveryResponder
 from .network import NetworkAddress, get_host_display_name, list_lan_addresses
 from .qrcode_gen import generate_qr
 from .security import (
@@ -60,6 +61,7 @@ class ServerConfig:
     auto_clipboard: bool = False
     max_file_size: int | None = None
     host_name: str | None = None
+    enable_discovery: bool = True
 
 
 class LanBeamServer(ThreadingHTTPServer):
@@ -76,6 +78,39 @@ class LanBeamServer(ThreadingHTTPServer):
         super().__init__((config.host, config.port), LanBeamRequestHandler)
         # Update actual bound port in case port=0 was passed (e.g. in tests)
         self.config.port = int(self.server_address[1])
+        self._discovery: UdpDiscoveryResponder | None = None
+        if config.enable_discovery and config.host in {"0.0.0.0", ""}:
+            self._discovery = UdpDiscoveryResponder(self.discovery_payload)
+            self._discovery.start()
+
+    def discovery_payload(self) -> dict[str, object]:
+        return {
+            "ok": True,
+            "app": __app_name__,
+            "version": __version__,
+            "host_name": self.host_name,
+            "port": self.config.port,
+            "pin_required": self.auth.enabled,
+        }
+
+    def update_settings(
+        self,
+        *,
+        pin: str | None = None,
+        update_pin: bool = False,
+        read_only: bool | None = None,
+        auto_clipboard: bool | None = None,
+    ) -> None:
+        """Apply PIN, read-only, or clipboard settings live without losing session state."""
+        if update_pin:
+            clean_pin = pin.strip() if pin else None
+            if clean_pin != self.auth.pin:
+                self.config.pin = clean_pin
+                self.auth = PinAuthManager(pin=clean_pin)
+        if read_only is not None:
+            self.config.read_only = read_only
+        if auto_clipboard is not None:
+            self.config.auto_clipboard = auto_clipboard
 
     def build_share_url(self, ip: str | None = None, include_pin: bool = False) -> str:
         chosen_ip = ip or (self.addresses[0].ip if self.addresses else "127.0.0.1")
@@ -86,6 +121,8 @@ class LanBeamServer(ThreadingHTTPServer):
 
     def shutdown(self) -> None:
         self.shutdown_event.set()
+        if self._discovery is not None:
+            self._discovery.stop()
         super().shutdown()
 
 
@@ -302,6 +339,12 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
                     self._send_json({"error": "File not found"}, status=HTTPStatus.NOT_FOUND)
                 else:
                     self._send_json({"ok": True})
+            return
+
+        if path == "/api/texts":
+            if self._require_auth() and self._require_writable():
+                cleared = self.server.store.clear_texts()
+                self._send_json({"ok": True, "cleared": cleared})
             return
 
         text_match = re.fullmatch(r"/api/texts/([a-zA-Z0-9_-]+)", path)

@@ -413,6 +413,11 @@
       } catch {}
     });
 
+    es.addEventListener("texts_cleared", () => {
+      state.texts = [];
+      renderTexts();
+    });
+
     es.onerror = () => {
       $("sse-dot").classList.remove("online");
     };

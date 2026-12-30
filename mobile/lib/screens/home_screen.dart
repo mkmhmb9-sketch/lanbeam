@@ -8,24 +8,22 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/lanbeam_models.dart';
 import '../services/lanbeam_client.dart';
+import '../services/native_bridge.dart';
+import '../state/app_settings.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
     required this.client,
     required this.initialInfo,
-    required this.isVietnamese,
-    required this.onToggleLanguage,
-    required this.isDark,
-    required this.onToggleTheme,
+    required this.settings,
+    this.initialShare,
   });
 
   final LanBeamClient client;
   final ServerInfo initialInfo;
-  final bool isVietnamese;
-  final VoidCallback onToggleLanguage;
-  final bool isDark;
-  final VoidCallback onToggleTheme;
+  final AppSettings settings;
+  final IncomingSharePayload? initialShare;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -47,14 +45,26 @@ class _HomeScreenState extends State<HomeScreen> {
 
   final _textCtrl = TextEditingController();
   StreamSubscription<SseEvent>? _sseSub;
+  StreamSubscription<IncomingSharePayload>? _shareSub;
   Timer? _reconnectTimer;
   int _reconnectAttempt = 0;
+
+  bool get _vi => widget.settings.isVietnamese;
 
   @override
   void initState() {
     super.initState();
-    _refreshAll();
+    _refreshAll().then((_) {
+      if (widget.initialShare != null && !widget.initialShare!.isEmpty) {
+        _handleIncomingShare(widget.initialShare!);
+      }
+    });
     _subscribeEvents();
+    _shareSub = NativeBridge.onShareReceived.listen((payload) {
+      if (mounted && !payload.isEmpty) {
+        _handleIncomingShare(payload);
+      }
+    });
   }
 
   @override
@@ -62,20 +72,44 @@ class _HomeScreenState extends State<HomeScreen> {
     _disposed = true;
     _reconnectTimer?.cancel();
     _sseSub?.cancel();
+    _shareSub?.cancel();
     _textCtrl.dispose();
     widget.client.close();
     super.dispose();
   }
 
-  void _toast(String message, {bool isError = false}) {
+  void _toast(String message, {bool isError = false, SnackBarAction? action}) {
     if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
         backgroundColor: isError ? Theme.of(context).colorScheme.error : null,
         behavior: SnackBarBehavior.floating,
+        action: action,
       ),
     );
+  }
+
+  Future<void> _handleIncomingShare(IncomingSharePayload payload) async {
+    if (widget.initialInfo.readOnly) {
+      _toast(
+        _vi ? 'Máy tính đang ở chế độ chỉ đọc.' : 'Computer is in read-only mode.',
+        isError: true,
+      );
+      return;
+    }
+
+    if (payload.text != null && payload.text!.isNotEmpty) {
+      await _sendText(payload.text!);
+      _toast(_vi ? 'Đã gửi văn bản chia sẻ sang máy tính!' : 'Beamed shared text to computer!');
+    }
+
+    if (payload.files.isNotEmpty) {
+      await _uploadLocalFiles(
+        payload.files.map((f) => (File(f.path), f.name)).toList(),
+      );
+    }
   }
 
   Future<void> _refreshAll() async {
@@ -137,6 +171,8 @@ class _HomeScreenState extends State<HomeScreen> {
           } else if (ev.event == 'text_deleted') {
             final id = ev.data['id']?.toString();
             _texts = _texts.where((x) => x.id != id).toList();
+          } else if (ev.event == 'texts_cleared') {
+            _texts = [];
           }
         });
       },
@@ -151,24 +187,20 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Future<void> _pickAndUploadFiles() async {
-    final vi = widget.isVietnamese;
-    final picked = await FilePicker.pickFiles();
-    if (picked.isEmpty) return;
-
-    for (final pf in picked) {
-      if (pf.path == null) continue;
-      final file = File(pf.path!);
+  Future<void> _uploadLocalFiles(List<(File, String)> entries) async {
+    int uploadedCount = 0;
+    for (final (file, name) in entries) {
+      if (!await file.exists()) continue;
       final watch = Stopwatch()..start();
       setState(() {
-        _activeTransferLabel = '${vi ? "Đang gửi" : "Sending"} ${pf.name}';
+        _activeTransferLabel = '${_vi ? "Đang gửi" : "Sending"} $name';
         _activeTransferSpeed = '0%';
         _activeTransferProgress = 0;
       });
       try {
         final uploaded = await widget.client.uploadFile(
           file,
-          customName: pf.name,
+          customName: name,
           onProgress: (sent, total) {
             if (mounted && total > 0) {
               final secs = (watch.elapsedMilliseconds / 1000).clamp(0.1, 99999);
@@ -181,11 +213,12 @@ class _HomeScreenState extends State<HomeScreen> {
             }
           },
         );
+        uploadedCount++;
         if (mounted && !_files.any((f) => f.id == uploaded.id)) {
           setState(() => _files = [uploaded, ..._files]);
         }
       } catch (err) {
-        _toast('${vi ? "Lỗi gửi" : "Upload error"} ${pf.name}: $err', isError: true);
+        _toast('${_vi ? "Lỗi gửi" : "Upload error"} $name: $err', isError: true);
       }
     }
 
@@ -195,34 +228,45 @@ class _HomeScreenState extends State<HomeScreen> {
         _activeTransferSpeed = null;
         _activeTransferProgress = null;
       });
-      _toast(vi ? 'Đã gửi xong tệp sang máy tính!' : 'Files sent to computer!');
+      if (uploadedCount > 0) {
+        _toast(
+          _vi
+              ? 'Đã gửi xong $uploadedCount tệp sang máy tính!'
+              : 'Sent $uploadedCount file(s) to computer!',
+        );
+      }
     }
   }
 
-  Future<Directory> _resolveDownloadDirectory() async {
-    if (Platform.isAndroid) {
-      final externalDir = await getExternalStorageDirectory();
-      if (externalDir != null) {
-        return Directory('${externalDir.path}/LanBeam');
+  Future<void> _pickAndUploadFiles() async {
+    final picked = await FilePicker.pickFiles();
+    if (picked.isEmpty) return;
+    final entries = <(File, String)>[];
+    for (final pf in picked) {
+      if (pf.path != null) {
+        entries.add((File(pf.path!), pf.name));
       }
     }
-    final docs = await getApplicationDocumentsDirectory();
-    return Directory('${docs.path}/LanBeam');
+    if (entries.isNotEmpty) {
+      await _uploadLocalFiles(entries);
+    }
   }
 
   Future<void> _downloadFile(SharedFileItem item) async {
-    final vi = widget.isVietnamese;
     final watch = Stopwatch()..start();
     setState(() {
-      _activeTransferLabel = '${vi ? "Đang tải" : "Downloading"} ${item.name}';
+      _activeTransferLabel = '${_vi ? "Đang tải" : "Downloading"} ${item.name}';
       _activeTransferSpeed = '0%';
       _activeTransferProgress = 0;
     });
     try {
-      final dir = await _resolveDownloadDirectory();
-      final saved = await widget.client.downloadFile(
+      final tempDir = Platform.isAndroid
+          ? await getTemporaryDirectory()
+          : await getApplicationDocumentsDirectory();
+      final stagingDir = Directory('${tempDir.path}/LanBeam');
+      final savedTemp = await widget.client.downloadFile(
         item,
-        dir,
+        stagingDir,
         onProgress: (received, total) {
           if (mounted && total > 0) {
             final secs = (watch.elapsedMilliseconds / 1000).clamp(0.1, 99999);
@@ -235,11 +279,43 @@ class _HomeScreenState extends State<HomeScreen> {
           }
         },
       );
+
+      String displayPath = savedTemp.path;
+      String openTarget = savedTemp.path;
+
+      if (Platform.isAndroid) {
+        final pub = await NativeBridge.saveToPublicDownloads(
+          sourceFile: savedTemp,
+          fileName: item.name,
+          mimeType: item.mimeType,
+        );
+        if (pub != null) {
+          displayPath = pub.displayPath;
+          openTarget = pub.uriOrPath;
+          try {
+            await savedTemp.delete();
+          } catch (_) {}
+        }
+      }
+
       if (mounted) {
-        _toast('${vi ? "Đã lưu:" : "Saved:"} ${saved.path}');
+        _toast(
+          '${_vi ? "Đã lưu:" : "Saved:"} $displayPath',
+          action: Platform.isAndroid
+              ? SnackBarAction(
+                  label: _vi ? 'Mở' : 'Open',
+                  onPressed: () {
+                    NativeBridge.openFile(
+                      uriOrPath: openTarget,
+                      mimeType: item.mimeType,
+                    );
+                  },
+                )
+              : null,
+        );
       }
     } catch (err) {
-      _toast('${vi ? "Tải thất bại:" : "Download failed:"} $err', isError: true);
+      _toast('${_vi ? "Tải thất bại:" : "Download failed:"} $err', isError: true);
     } finally {
       if (mounted) {
         setState(() {
@@ -252,7 +328,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _openImagePreview(SharedFileItem item) {
-    final vi = widget.isVietnamese;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => Scaffold(
@@ -263,7 +338,7 @@ class _HomeScreenState extends State<HomeScreen> {
             title: Text(item.name, overflow: TextOverflow.ellipsis),
             actions: [
               IconButton(
-                tooltip: vi ? 'Tải về máy' : 'Download',
+                tooltip: _vi ? 'Tải về máy' : 'Download',
                 icon: const Icon(Icons.download_rounded),
                 onPressed: () => _downloadFile(item),
               ),
@@ -316,15 +391,14 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _pasteAndSendClipboard() async {
-    final vi = widget.isVietnamese;
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text?.trim() ?? '';
     if (text.isEmpty) {
-      _toast(vi ? 'Clipboard đang trống.' : 'Clipboard is empty.');
+      _toast(_vi ? 'Clipboard đang trống.' : 'Clipboard is empty.');
       return;
     }
     await _sendText(text);
-    _toast(vi ? 'Đã gửi nội dung clipboard!' : 'Clipboard beamed!');
+    _toast(_vi ? 'Đã gửi nội dung clipboard!' : 'Clipboard beamed!');
   }
 
   Future<void> _deleteText(TextSnippetItem item) async {
@@ -332,6 +406,17 @@ class _HomeScreenState extends State<HomeScreen> {
       await widget.client.deleteText(item.id);
       if (mounted) {
         setState(() => _texts = _texts.where((x) => x.id != item.id).toList());
+      }
+    } catch (err) {
+      _toast(err.toString(), isError: true);
+    }
+  }
+
+  Future<void> _clearAllTexts() async {
+    try {
+      await widget.client.clearTexts();
+      if (mounted) {
+        setState(() => _texts = []);
       }
     } catch (err) {
       _toast(err.toString(), isError: true);
@@ -367,132 +452,145 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final vi = widget.isVietnamese;
-    final cs = Theme.of(context).colorScheme;
-    final readOnly = widget.initialInfo.readOnly;
+    return ListenableBuilder(
+      listenable: widget.settings,
+      builder: (context, _) {
+        final vi = widget.settings.isVietnamese;
+        final isDark = widget.settings.isDark;
+        final cs = Theme.of(context).colorScheme;
+        final readOnly = widget.initialInfo.readOnly;
 
-    final filteredFiles = _files.where((f) {
-      if (!_matchesCategory(f)) return false;
-      if (_search.isEmpty) return true;
-      return f.name.toLowerCase().contains(_search.toLowerCase());
-    }).toList();
+        final filteredFiles = _files.where((f) {
+          if (!_matchesCategory(f)) return false;
+          if (_search.isEmpty) return true;
+          return f.name.toLowerCase().contains(_search.toLowerCase());
+        }).toList();
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              widget.initialInfo.hostName,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-            ),
-            Row(
+        return Scaffold(
+          appBar: AppBar(
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: _sseConnected ? const Color(0xFF15803D) : Colors.grey,
-                  ),
-                ),
-                const SizedBox(width: 6),
                 Text(
-                  widget.client.baseUrl.replaceFirst('http://', ''),
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  widget.initialInfo.hostName,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+                Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: _sseConnected ? const Color(0xFF15803D) : Colors.grey,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      widget.client.baseUrl.replaceFirst('http://', ''),
+                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                    ),
+                  ],
                 ),
               ],
             ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: vi ? 'Làm mới' : 'Refresh',
-            onPressed: _refreshAll,
-            icon: const Icon(Icons.refresh_rounded),
+            actions: [
+              IconButton(
+                tooltip: vi ? 'Làm mới' : 'Refresh',
+                onPressed: _refreshAll,
+                icon: const Icon(Icons.refresh_rounded),
+              ),
+              TextButton(
+                onPressed: widget.settings.toggleLanguage,
+                child: Text(
+                  vi ? 'VI' : 'EN',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              IconButton(
+                onPressed: widget.settings.toggleTheme,
+                icon: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+              ),
+            ],
           ),
-          IconButton(
-            onPressed: widget.onToggleTheme,
-            icon: Icon(widget.isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          if (_activeTransferLabel != null)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              color: cs.primaryContainer,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+          body: Column(
+            children: [
+              if (_activeTransferLabel != null)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  color: cs.primaryContainer,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: Text(
-                          _activeTransferLabel!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: cs.onPrimaryContainer,
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _activeTransferLabel!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: cs.onPrimaryContainer,
+                              ),
+                            ),
                           ),
-                        ),
+                          if (_activeTransferSpeed != null)
+                            Text(
+                              _activeTransferSpeed!,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontFamily: 'monospace',
+                                fontWeight: FontWeight.w600,
+                                color: cs.onPrimaryContainer,
+                              ),
+                            ),
+                        ],
                       ),
-                      if (_activeTransferSpeed != null)
-                        Text(
-                          _activeTransferSpeed!,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontFamily: 'monospace',
-                            fontWeight: FontWeight.w600,
-                            color: cs.onPrimaryContainer,
-                          ),
-                        ),
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(99),
+                        child: LinearProgressIndicator(value: _activeTransferProgress, minHeight: 5),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(99),
-                    child: LinearProgressIndicator(value: _activeTransferProgress, minHeight: 5),
-                  ),
-                ],
+                ),
+              Expanded(
+                child: _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _tabIndex == 0
+                        ? _buildFilesTab(filteredFiles, readOnly, vi, cs)
+                        : _buildTextsTab(readOnly, vi, cs),
               ),
-            ),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _tabIndex == 0
-                    ? _buildFilesTab(filteredFiles, readOnly, vi, cs)
-                    : _buildTextsTab(readOnly, vi, cs),
+            ],
           ),
-        ],
-      ),
-      floatingActionButton: _tabIndex == 0 && !readOnly
-          ? FloatingActionButton.extended(
-              onPressed: _pickAndUploadFiles,
-              icon: const Icon(Icons.upload_file_rounded),
-              label: Text(vi ? 'Gửi tệp' : 'Send Files'),
-            )
-          : null,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
-        destinations: [
-          NavigationDestination(
-            icon: const Icon(Icons.folder_outlined),
-            selectedIcon: const Icon(Icons.folder_rounded),
-            label: '${vi ? "Tệp" : "Files"} (${_files.length})',
+          floatingActionButton: _tabIndex == 0 && !readOnly
+              ? FloatingActionButton.extended(
+                  onPressed: _pickAndUploadFiles,
+                  icon: const Icon(Icons.upload_file_rounded),
+                  label: Text(vi ? 'Gửi tệp' : 'Send Files'),
+                )
+              : null,
+          bottomNavigationBar: NavigationBar(
+            selectedIndex: _tabIndex,
+            onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
+            destinations: [
+              NavigationDestination(
+                icon: const Icon(Icons.folder_outlined),
+                selectedIcon: const Icon(Icons.folder_rounded),
+                label: '${vi ? "Tệp" : "Files"} (${_files.length})',
+              ),
+              NavigationDestination(
+                icon: const Icon(Icons.notes_outlined),
+                selectedIcon: const Icon(Icons.notes_rounded),
+                label: '${vi ? "Văn bản" : "Text"} (${_texts.length})',
+              ),
+            ],
           ),
-          NavigationDestination(
-            icon: const Icon(Icons.notes_outlined),
-            selectedIcon: const Icon(Icons.notes_rounded),
-            label: '${vi ? "Văn bản" : "Text"} (${_texts.length})',
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -561,8 +659,8 @@ class _HomeScreenState extends State<HomeScreen> {
                         padding: const EdgeInsets.symmetric(horizontal: 32),
                         child: Text(
                           vi
-                              ? 'Nhấn "Gửi tệp" để chuyển ảnh, video hoặc tài liệu sang máy tính.'
-                              : 'Tap "Send Files" to transfer photos, videos, or documents to your PC.',
+                              ? 'Nhấn "Gửi tệp" hoặc chia sẻ trực tiếp từ Thư viện ảnh sang LanBeam.'
+                              : 'Tap "Send Files" or share directly from Gallery to LanBeam.',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
                         ),
@@ -672,13 +770,24 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: ActionChip(
-                    avatar: const Icon(Icons.content_paste_go_rounded, size: 16),
-                    label: Text(vi ? 'Dán & Gửi Clipboard ngay' : 'Paste & Beam Clipboard'),
-                    onPressed: _pasteAndSendClipboard,
-                  ),
+                Row(
+                  children: [
+                    ActionChip(
+                      avatar: const Icon(Icons.content_paste_go_rounded, size: 16),
+                      label: Text(vi ? 'Dán & Gửi Clipboard' : 'Paste & Beam'),
+                      onPressed: _pasteAndSendClipboard,
+                    ),
+                    const Spacer(),
+                    if (_texts.isNotEmpty)
+                      TextButton.icon(
+                        onPressed: _clearAllTexts,
+                        icon: Icon(Icons.delete_sweep_outlined, size: 18, color: cs.error),
+                        label: Text(
+                          vi ? 'Xóa hết' : 'Clear',
+                          style: TextStyle(color: cs.error),
+                        ),
+                      ),
+                  ],
                 ),
               ],
             ),

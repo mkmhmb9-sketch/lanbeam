@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import mimetypes
+import os
 import queue
 import shutil
 import threading
@@ -165,13 +167,63 @@ class ShareStore:
             self._schedule_background_hash(record)
         return record
 
+    def _texts_file_path(self) -> Path:
+        return self.storage_dir / ".lanbeam_texts.json"
+
+    def _load_persisted_texts(self) -> None:
+        path = self._texts_file_path()
+        if not path.is_file():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if not isinstance(raw, list):
+            return
+        loaded: list[TextSnippet] = []
+        for entry in raw[:MAX_TEXT_SNIPPETS]:
+            if isinstance(entry, dict) and entry.get("content"):
+                loaded.append(
+                    TextSnippet(
+                        id=str(entry.get("id") or uuid.uuid4().hex[:12]),
+                        content=str(entry["content"]),
+                        sender=str(entry.get("sender") or "Host PC"),
+                        created_at=float(entry.get("created_at") or time.time()),
+                    )
+                )
+        self._texts = loaded
+
+    def _save_persisted_texts(self) -> None:
+        path = self._texts_file_path()
+        tmp = self.storage_dir / f".lanbeam_texts_{uuid.uuid4().hex}.tmp"
+        try:
+            payload = json.dumps([t.to_dict() for t in self._texts], ensure_ascii=False, indent=2)
+            tmp.write_text(payload, encoding="utf-8")
+            os.replace(str(tmp), str(path))
+        except OSError:
+            secure_delete_temp(tmp)
+
+    def set_storage_dir(self, new_dir: Path) -> None:
+        """Switch download folder while keeping external shared files and text history intact."""
+        resolved = new_dir.expanduser().resolve()
+        resolved.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            self.storage_dir = resolved
+            # Keep external (unmanaged) files; re-index managed files from new_dir
+            self._files = {fid: rec for fid, rec in self._files.items() if not rec.managed}
+            self._load_existing_directory()
+            self._save_persisted_texts()
+        self.broadcast("files_reloaded", {"dir": str(resolved)})
+
     def _load_existing_directory(self) -> None:
         """Index pre-existing regular files in storage_dir at startup."""
         with self._lock:
             for entry in sorted(self.storage_dir.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
-                if entry.is_file() and not entry.name.startswith(".lanbeam_tmp_"):
+                if entry.is_file() and not entry.name.startswith(".lanbeam_"):
                     record = self._make_record(entry, sender="Host PC", managed=True)
                     self._files[record.id] = record
+            if not self._texts:
+                self._load_persisted_texts()
 
     def register_external_path(self, source_path: Path, sender: str = "Host PC") -> list[SharedFile]:
         """Expose an existing file or all top-level/nested files from a directory without copying."""
@@ -302,6 +354,7 @@ class ShareStore:
             self._texts.insert(0, snippet)
             if len(self._texts) > MAX_TEXT_SNIPPETS:
                 del self._texts[MAX_TEXT_SNIPPETS:]
+            self._save_persisted_texts()
         self.broadcast("text_added", snippet.to_dict())
         return snippet
 
@@ -314,9 +367,20 @@ class ShareStore:
             before = len(self._texts)
             self._texts = [t for t in self._texts if t.id != text_id]
             removed = len(self._texts) < before
+            if removed:
+                self._save_persisted_texts()
         if removed:
             self.broadcast("text_deleted", {"id": text_id})
         return removed
+
+    def clear_texts(self) -> int:
+        with self._lock:
+            count = len(self._texts)
+            self._texts.clear()
+            self._save_persisted_texts()
+        if count:
+            self.broadcast("texts_cleared", {"count": count})
+        return count
 
     def subscribe(self, device_label: str) -> EventSubscriber:
         sub = EventSubscriber(client_id=uuid.uuid4().hex[:10], device_label=device_label)

@@ -222,6 +222,10 @@ class LanBeamClient {
     await _jsonRequest('DELETE', '/api/texts/${Uri.encodeComponent(textId)}');
   }
 
+  Future<void> clearTexts() async {
+    await _jsonRequest('DELETE', '/api/texts');
+  }
+
   /// Subscribe to Server-Sent Events (`/api/events`) for instant real-time updates.
   Stream<SseEvent> connectEvents() {
     final controller = StreamController<SseEvent>();
