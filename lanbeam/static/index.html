@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="description" content="LanBeam — Chia sẻ tệp và văn bản siêu tốc qua Wi-Fi nội bộ bằng mã QR, hoàn toàn offline.">
   <meta name="theme-color" content="#F6F6F3">
-  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="LanBeam">
   <title>LanBeam — Chia sẻ LAN không dây</title>
   <link rel="manifest" href="/static/manifest.webmanifest">
@@ -30,18 +30,13 @@
   <section id="pin-gate" class="pin-gate hidden" aria-label="PIN Authentication">
     <div class="pin-card">
       <div class="brand-lockup center">
-        <span class="brand-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round">
-            <path d="M5 18.5L12 6l7 12.5H5z"/>
-            <circle cx="12" cy="15" r="1.4" fill="currentColor" stroke="none"/>
-          </svg>
-        </span>
+        <img class="brand-logo-img" src="/static/icon.svg" width="36" height="36" alt="" aria-hidden="true">
         <span class="brand-name">LanBeam</span>
       </div>
       <h1 class="pin-title" data-i18n="pin_title">Nhập mã PIN để truy cập</h1>
       <p class="pin-subtitle" data-i18n="pin_subtitle">Phiên chia sẻ này được bảo vệ bằng mã PIN trên mạng nội bộ.</p>
       <form id="pin-form" class="pin-form" autocomplete="off">
-        <input id="pin-input" type="password" inputmode="numeric" maxlength="12" placeholder="••••" required autofocus aria-label="PIN">
+        <input id="pin-input" type="password" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="••••" required autofocus aria-label="PIN">
         <button type="submit" class="btn btn-primary btn-block" data-i18n="pin_submit">Mở khóa</button>
       </form>
       <p id="pin-error" class="pin-error hidden" role="alert"></p>
@@ -54,12 +49,7 @@
       <div class="topbar-inner">
         <div class="topbar-left">
           <div class="brand-lockup">
-            <span class="brand-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round">
-                <path d="M5 18.5L12 6l7 12.5H5z"/>
-                <circle cx="12" cy="15" r="1.4" fill="currentColor" stroke="none"/>
-              </svg>
-            </span>
+            <img class="brand-logo-img" src="/static/icon.svg" width="34" height="34" alt="" aria-hidden="true">
             <div>
               <h1 class="brand-heading">LanBeam</h1>
               <p id="host-subtitle" class="brand-host">Local Wi-Fi</p>
@@ -205,7 +195,7 @@
           <form id="text-form" class="text-composer">
             <textarea
               id="text-input"
-              rows="3"
+              rows="2"
               data-i18n-placeholder="text_placeholder"
               placeholder="Dán link, ghi chú, mã OTP hoặc đoạn code để gửi nhanh giữa máy tính và điện thoại..."
             ></textarea>
@@ -228,7 +218,7 @@
           </div>
           <div class="qr-card-body">
             <div class="qr-frame">
-              <img id="qr-img" src="" alt="LanBeam QR Code" width="176" height="176">
+              <img id="qr-img" src="" alt="LanBeam QR Code" width="144" height="144">
             </div>
             <p class="qr-caption" data-i18n="qr_caption">Mở camera điện thoại cùng mạng Wi-Fi và quét mã để mở ngay, không cần cài app.</p>
 
@@ -289,6 +279,23 @@
         </div>
       </div>
       <div id="preview-body" class="modal-body preview-body"></div>
+    </div>
+  </div>
+
+  <!-- Calm In-App Confirmation Modal (replaces native browser confirm) -->
+  <div id="confirm-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="modal-backdrop" id="confirm-backdrop"></div>
+    <div class="modal-dialog modal-xs">
+      <div class="modal-header">
+        <h3 id="confirm-title">Xác nhận</h3>
+      </div>
+      <div class="modal-body confirm-body">
+        <p id="confirm-message" class="confirm-message"></p>
+        <div class="confirm-actions">
+          <button id="confirm-cancel-btn" type="button" class="btn btn-secondary btn-sm">Hủy</button>
+          <button id="confirm-ok-btn" type="button" class="btn btn-danger btn-sm">Xóa</button>
+        </div>
+      </div>
     </div>
   </div>
 

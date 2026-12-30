@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag name (e.g. v1.3.0)"
+        description: "Release tag name (e.g. v1.5.0)"
         required: true
-        default: "v1.3.0"
+        default: "v1.5.0"
 
 permissions:
   contents: write
@@ -150,19 +150,19 @@ jobs:
 
           ### Tải về & cài đặt ngay
           - **Windows (PC)**: Tải \`LanBeam-${TAG}-Windows.exe\` (nhấp đúp chạy ngay, không cần Python).
-          - **Android (Khuyên dùng — bản nhẹ)**: Tải \`LanBeam-${TAG}-Android-arm64.apk\` (~24 MB, ký bằng Release Key cố định để cập nhật đè mượt mà từ bản này trở đi).
+          - **Android (Khuyên dùng — bản nhẹ)**: Tải \`LanBeam-${TAG}-Android-arm64.apk\` (~24 MB, ký bằng Release Key cố định để cập nhật đè mượt mà).
           - **Android (Dự phòng máy cũ 32-bit/x86)**: Tải \`LanBeam-${TAG}-Android-universal.apk\`.
           - **Linux (x64)**: Tải \`LanBeam-${TAG}-Linux\` → Chạy \`chmod +x LanBeam-${TAG}-Linux && ./LanBeam-${TAG}-Linux\`.
           - **macOS**: Tải \`LanBeam-${TAG}-macOS.zip\` (đính kèm tự động ngay khi runner macOS hoàn tất).
-          - **iPhone / iPad**: Quét mã QR trên màn hình máy tính bằng Camera (hỗ trợ lưu file hiện ngay trong ứng dụng Tệp/Files khi build iOS).
+          - **iPhone / iPad**: Quét mã QR trên màn hình máy tính hoặc điện thoại phát bằng Camera.
 
-          ### Nâng cấp nổi bật trong ${TAG} — Chia sẻ trực tiếp giữa 2 điện thoại (Phone-to-Phone P2P)
-          - **Chế độ Phát Wi-Fi từ điện thoại (Host Mode)**: Bấm **"Phát Wi-Fi từ máy này (2 điện thoại)"** để biến điện thoại thành trạm phát LanBeam hoàn chỉnh (HTTP + SSE + UDP Discovery) — không cần máy tính làm trung gian.
-          - **Hoạt động cả khi không có Wi-Fi (Hotspot)**: Bật Điểm phát sóng cá nhân (Hotspot) trên 1 điện thoại, cho máy kia kết nối vào là gửi ảnh/video hàng GB trực tiếp với tốc độ Wi-Fi, 0 tốn 4G.
-          - **iPhone hoặc máy chưa cài app vẫn dùng được ngay**: Điện thoại phát tích hợp sẵn **mã QR chuẩn ISO/IEC 18004** và **Web UI di động** — chỉ cần mở Camera quét QR là gửi/nhận file & văn bản tức thì.
-          - **Chạy nền bền bỉ trên Android**: Tích hợp **Android Foreground Service (`dataSync`) + Wi-Fi Lock** giúp phiên phát không bị ngắt khi chuyển sang Thư viện ảnh hay tắt màn hình, kèm thanh tiến trình nhận tệp trực tiếp và tự động lưu vào Thư viện/Downloads công khai.
-          - **Tự động nhận diện Điện thoại vs Máy tính** qua UDP Broadcast (<100ms), hỗ trợ đầy đủ khóa PIN chống dò mật khẩu, chế độ Chỉ đọc, Share Sheet và ký APK bằng Release Key cố định để nâng cấp đè mượt mà.
-          - Bao gồm toàn bộ nâng cấp bảo mật & ổn định từ \`v1.3.0\` (chặn brute-force \`/?pin=\`, chống XSS preview, ZIP streaming chunked 0 file tạm, Windows Win32 Unicode clipboard, \`--https\`).
+          ### Nâng cấp nổi bật trong ${TAG} — Thiết kế lại Icon & Tinh chỉnh giao diện dịu mắt
+          - **Biểu tượng LanBeam mới (Nhận diện rõ ràng, hiện đại, không chói mắt)**: Thay thế logo tam giác cũ bằng biểu tượng **sóng Wi-Fi + hai mũi tên truyền 2 chiều** trên nền xanh slate-cobalt dịu mắt (\`#2557CC → #183D99\`), đồng bộ sắc nét trên Windows \`.ico\`, Android, iOS, Web UI và Desktop GUI.
+          - **Android Adaptive Icon + Material You Monochrome**: Biểu tượng tự cắt gọn theo hình dáng launcher (tròn/vuông bo góc), hết viền trắng thừa kiểu cũ và hỗ trợ chế độ Themed Icons trên Android 13+.
+          - **Giao diện Mobile gọn gàng & thoáng hơn**: Đưa khung nhập IP thủ công cồng kềnh vào ngăn kéo dưới (Bottom Sheet) để màn hình chính tập trung vào Quét QR, Phát Wi-Fi 2 điện thoại và danh sách thiết bị xung quanh; loại bỏ lớp phủ màu đục Material 3.
+          - **Web UI tối ưu cho màn hình laptop 720p & Modal xác nhận đồng bộ**: Mã QR hiển thị gọn trong màn hình đầu tiên không cần cuộn, thay toàn bộ hộp thoại \`window.confirm()\` mặc định bằng modal tối giản đồng bộ Sáng/Tối.
+          - **Desktop GUI sắc nét hơn**: Thay icon vẽ đa giác bị răng cưa trên thanh tiêu đề bằng ảnh PNG khử răng cưa, đồng bộ bảng màu trung tính dịu mắt ở cả chế độ Sáng và Tối.
+          - Giữ nguyên toàn bộ tính năng **Chia sẻ trực tiếp giữa 2 điện thoại (Phone-to-Phone P2P)** từ \`v1.4.0\` và bộ bảo mật/ổn định từ \`v1.3.0\`.
           EOF
           )
 

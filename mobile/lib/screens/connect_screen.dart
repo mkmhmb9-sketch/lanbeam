@@ -280,6 +280,81 @@ class _ConnectScreenState extends State<ConnectScreen> {
     }
   }
 
+  Future<void> _openManualConnectSheet() async {
+    final vi = widget.settings.isVietnamese;
+    final cs = Theme.of(context).colorScheme;
+    final submitted = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(20, 4, 20, bottomInset + 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                vi ? 'Nhập địa chỉ thủ công' : 'Manual LAN Address',
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                vi
+                    ? 'Nhập địa chỉ IP hiển thị trên máy tính hoặc điện thoại đang phát LanBeam.'
+                    : 'Enter the LAN IP shown on the computer or phone running LanBeam.',
+                style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _urlCtrl,
+                autofocus: _urlCtrl.text.isEmpty,
+                keyboardType: TextInputType.url,
+                textInputAction: TextInputAction.next,
+                decoration: InputDecoration(
+                  labelText: vi ? 'Địa chỉ LAN' : 'LAN URL',
+                  hintText: 'http://192.168.1.10:8765',
+                  prefixIcon: const Icon(Icons.link_rounded),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _pinCtrl,
+                keyboardType: TextInputType.number,
+                obscureText: true,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => Navigator.of(ctx).pop(true),
+                decoration: InputDecoration(
+                  labelText: vi ? 'Mã PIN (nếu có)' : 'PIN (optional)',
+                  hintText: '••••',
+                  prefixIcon: const Icon(Icons.lock_outline_rounded),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                child: Text(
+                  vi ? 'Kết nối ngay' : 'Connect',
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (submitted == true && mounted) {
+      await _connect(_urlCtrl.text);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -314,7 +389,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
           ),
           body: SafeArea(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(18, 12, 18, 32),
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 32),
               children: [
                 if (_pendingShare != null) ...[
                   Container(
@@ -323,6 +398,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     decoration: BoxDecoration(
                       color: cs.primaryContainer,
                       borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: cs.primary.withValues(alpha: 0.22)),
                     ),
                     child: Row(
                       children: [
@@ -352,20 +428,22 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     ),
                   ),
                 ],
+
                 Text(
-                  vi ? 'Chia sẻ qua Wi-Fi giữa Máy tính & Điện thoại' : 'Share over Wi-Fi: PC & Phone-to-Phone',
+                  vi ? 'Chia sẻ qua Wi-Fi nội bộ' : 'Local Wi-Fi Sharing',
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                         letterSpacing: -0.4,
                       ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 5),
                 Text(
                   vi
-                      ? 'Truyền ảnh, video, tài liệu và clipboard tốc độ cao giữa 2 điện thoại hoặc với máy tính — 100% offline.'
-                      : 'Transfer photos, videos, files, and clipboard between 2 phones or with a computer — 100% offline.',
+                      ? 'Truyền ảnh, video, tài liệu và văn bản tốc độ gốc giữa 2 điện thoại hoặc với máy tính — 100% offline.'
+                      : 'Send photos, videos, files, and clipboard at full LAN speed between 2 phones or a PC — 100% offline.',
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         color: cs.onSurfaceVariant,
+                        height: 1.4,
                       ),
                 ),
                 const SizedBox(height: 18),
@@ -374,13 +452,19 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 FilledButton.icon(
                   onPressed: _connecting ? null : _scanQr,
                   style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(54),
+                    minimumSize: const Size.fromHeight(52),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   ),
-                  icon: const Icon(Icons.qr_code_scanner_rounded, size: 22),
+                  icon: _connecting
+                      ? SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: cs.onPrimary),
+                        )
+                      : const Icon(Icons.qr_code_scanner_rounded, size: 21),
                   label: Text(
                     vi ? 'Quét mã QR để kết nối' : 'Scan QR Code to Join',
-                    style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600),
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -389,15 +473,46 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 FilledButton.tonalIcon(
                   onPressed: _connecting ? null : _startHosting,
                   style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(52),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    minimumSize: const Size.fromHeight(50),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(color: cs.primary.withValues(alpha: 0.22)),
+                    ),
                   ),
-                  icon: const Icon(Icons.wifi_tethering_rounded, size: 22),
+                  icon: const Icon(Icons.wifi_tethering_rounded, size: 21),
                   label: Text(
                     vi ? 'Phát Wi-Fi từ máy này (2 điện thoại)' : 'Host from This Phone (Phone-to-Phone)',
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                    style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
                   ),
                 ),
+
+                if (_error != null) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                    decoration: BoxDecoration(
+                      color: cs.errorContainer,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.error_outline_rounded, size: 18, color: cs.onErrorContainer),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _error!,
+                            style: TextStyle(color: cs.onErrorContainer, fontSize: 13),
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(Icons.close_rounded, size: 17, color: cs.onErrorContainer),
+                          onPressed: () => setState(() => _error = null),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
 
                 const SizedBox(height: 22),
 
@@ -422,24 +537,25 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 4),
                 if (_nearby.isEmpty)
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                     decoration: BoxDecoration(
                       color: cs.surface,
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: cs.outlineVariant),
                     ),
                     child: Row(
                       children: [
                         Icon(Icons.wifi_find_rounded, size: 20, color: cs.onSurfaceVariant),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 12),
                         Expanded(
                           child: Text(
                             _scanning
                                 ? (vi ? 'Đang dò tìm máy tính & điện thoại chạy LanBeam...' : 'Searching for LanBeam computers & phones...')
-                                : (vi ? 'Chưa thấy thiết bị nào tự động. Hãy quét QR, bật Phát Wi-Fi hoặc nhập IP bên dưới.' : 'No devices auto-detected. Scan QR, start Host Mode, or enter IP below.'),
-                            style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                                : (vi ? 'Chưa thấy thiết bị nào tự động. Hãy quét QR, bật Phát Wi-Fi hoặc nhập IP thủ công bên dưới.' : 'No devices detected yet. Scan QR, start Host Mode, or enter an IP below.'),
+                            style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant, height: 1.38),
                           ),
                         ),
                       ],
@@ -451,10 +567,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       elevation: 0,
                       margin: const EdgeInsets.only(bottom: 8),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        side: BorderSide(color: cs.primary.withValues(alpha: 0.4)),
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(color: cs.primary.withValues(alpha: 0.35)),
                       ),
                       child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                         leading: CircleAvatar(
                           backgroundColor: cs.primaryContainer,
                           foregroundColor: cs.onPrimaryContainer,
@@ -477,88 +594,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     ),
                   ),
 
-                const SizedBox(height: 20),
-
-                // Manual connection card
-                Card(
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    side: BorderSide(color: cs.outlineVariant),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          vi ? 'Nhập địa chỉ thủ công' : 'Manual Address',
-                          style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _urlCtrl,
-                          keyboardType: TextInputType.url,
-                          decoration: InputDecoration(
-                            labelText: vi ? 'Địa chỉ LAN máy tính' : 'Computer LAN URL',
-                            hintText: 'http://192.168.1.10:8765',
-                            prefixIcon: const Icon(Icons.link_rounded),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _pinCtrl,
-                          keyboardType: TextInputType.number,
-                          obscureText: true,
-                          decoration: InputDecoration(
-                            labelText: vi ? 'Mã PIN (nếu có)' : 'PIN (optional)',
-                            hintText: '••••',
-                            prefixIcon: const Icon(Icons.lock_outline_rounded),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                        ),
-                        if (_error != null) ...[
-                          const SizedBox(height: 12),
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: cs.errorContainer,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              _error!,
-                              style: TextStyle(color: cs.onErrorContainer, fontSize: 13),
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 14),
-                        FilledButton.tonal(
-                          onPressed: _connecting ? null : () => _connect(_urlCtrl.text),
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size.fromHeight(46),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                          child: _connecting
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(strokeWidth: 2.2),
-                                )
-                              : Text(
-                                  vi ? 'Kết nối ngay' : 'Connect',
-                                  style: const TextStyle(fontWeight: FontWeight.w600),
-                                ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-
                 if (_recentUrls.isNotEmpty) ...[
                   const SizedBox(height: 20),
                   Text(
-                    vi ? 'Kết nối gần đây' : 'Recent Computers',
+                    vi ? 'Kết nối gần đây' : 'Recent Connections',
                     style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 8),
@@ -567,11 +606,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       elevation: 0,
                       margin: const EdgeInsets.only(bottom: 8),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(14),
                         side: BorderSide(color: cs.outlineVariant),
                       ),
                       child: ListTile(
-                        leading: const Icon(Icons.history_rounded),
+                        dense: true,
+                        leading: Icon(Icons.history_rounded, size: 20, color: cs.onSurfaceVariant),
                         title: Text(url, style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
                         trailing: IconButton(
                           icon: const Icon(Icons.close_rounded, size: 18),
@@ -582,6 +622,23 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     ),
                   ),
                 ],
+
+                const SizedBox(height: 16),
+
+                // Subtle secondary button opening the manual IP/PIN bottom sheet
+                OutlinedButton.icon(
+                  onPressed: _connecting ? null : _openManualConnectSheet,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(46),
+                    side: BorderSide(color: cs.outlineVariant),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: const Icon(Icons.keyboard_alt_outlined, size: 18),
+                  label: Text(
+                    vi ? 'Nhập địa chỉ IP thủ công' : 'Enter LAN IP Manually',
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                  ),
+                ),
               ],
             ),
           ),

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <!-- Outer wireless wave arc -->
+    <path
+        android:pathData="M176,164 A112,112 0 0,1 336,164"
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.46"
+        android:strokeWidth="20"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <!-- Inner wireless wave arc -->
+    <path
+        android:pathData="M208,196 A68,68 0 0,1 304,196"
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.88"
+        android:strokeWidth="20"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <!-- Upper transfer arrow pointing right -->
+    <path
+        android:pathData="M154,274 L352,274 M314,240 L354,274 L314,308"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="24"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <!-- Lower transfer arrow pointing left -->
+    <path
+        android:pathData="M358,352 L160,352 M198,318 L158,352 L198,386"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="24"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+</vector>

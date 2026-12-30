@@ -7,14 +7,14 @@ const String mobileHostWebUiHtml = r'''<!DOCTYPE html>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>LanBeam — Mobile AirDrop</title>
 <style>
-:root{--bg:#F5F5F2;--card:#FFF;--sub:#F0F0EC;--bd:#E2E2DA;--ink:#151513;--mut:#64645D;--ac:#1B5FE6;--ac-s:#EBF2FF;--ok:#15803D;--err:#DC2626}
-@media(prefers-color-scheme:dark){:root{--bg:#101113;--card:#181A1F;--sub:#22252C;--bd:#2C303A;--ink:#F2F3F5;--mut:#9AA2B1;--ac:#4F8BFF;--ac-s:rgba(79,139,255,.15);--ok:#34D399;--err:#F87171}}
+:root{--bg:#F6F6F3;--card:#FFF;--sub:#EFEFEB;--bd:#E4E4DD;--ink:#16171A;--mut:#62646D;--ac:#2155CD;--ac-s:#EBF1FC;--ok:#15803D;--err:#C92A2A}
+@media(prefers-color-scheme:dark){:root{--bg:#111215;--card:#191B20;--sub:#22252C;--bd:#2A2D36;--ink:#EEF0F4;--mut:#9299A8;--ac:#5B8DEF;--ac-s:rgba(91,141,239,.14);--ok:#34D399;--err:#E05252}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:15px;line-height:1.45}
 .wrap{max-width:720px;margin:0 auto;padding:14px 14px 44px}
 .hdr{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;background:var(--card);border:1px solid var(--bd);border-radius:14px;margin-bottom:14px}
-.brand{display:flex;align-items:center;gap:10px}.logo{width:34px;height:34px;border-radius:9px;background:var(--ac);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800}
-.title{margin:0;font-size:16px;font-weight:700}.sub{margin:0;font-size:12px;color:var(--mut)}
+.brand{display:flex;align-items:center;gap:10px}.logo{width:34px;height:34px;border-radius:9px;background:linear-gradient(180deg,#2557CC,#183D99);color:#fff;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.title{margin:0;font-size:16px;font-weight:700;letter-spacing:-.02em}.sub{margin:0;font-size:12px;color:var(--mut)}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--mut);margin-right:5px}.dot.on{background:var(--ok)}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin-bottom:14px}
 .sec-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-weight:700;font-size:15px}
@@ -56,7 +56,7 @@ textarea,input{width:100%;padding:10px 12px;border-radius:10px;border:1px solid 
   <div id="app" class="hidden">
     <header class="hdr">
       <div class="brand">
-        <div class="logo">▲</div>
+        <div class="logo" aria-hidden="true"><svg viewBox="0 0 32 32" width="22" height="22" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 10a9.2 9.2 0 0 1 13 0" stroke-opacity=".48" stroke-width="2"/><path d="M12.2 12.6a5.4 5.4 0 0 1 7.6 0" stroke-opacity=".9" stroke-width="2"/><path d="M8.5 18h14.5m-3.2-2.8L23.2 18l-3.4 2.8" stroke-width="2.1"/><path d="M23.5 24H9m3.2-2.8L8.8 24l3.4 2.8" stroke-width="2.1"/></svg></div>
         <div>
           <h1 class="title">LanBeam</h1>
           <p class="sub"><span id="dot" class="dot"></span><span id="host">Mobile Host</span></p>

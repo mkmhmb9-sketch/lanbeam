@@ -21,36 +21,36 @@ from .store import ShareStore
 
 THEMES: dict[str, dict[str, str]] = {
     "light": {
-        "canvas": "#F5F5F2",
+        "canvas": "#F6F6F3",
         "card": "#FFFFFF",
-        "subtle": "#F0F0EC",
+        "subtle": "#EFEFEB",
         "hover": "#E6E6DF",
-        "border": "#DFDFD7",
-        "ink": "#151513",
-        "muted": "#606059",
-        "accent": "#1B5FE6",
-        "accent_hover": "#154EC2",
+        "border": "#E4E4DD",
+        "ink": "#16171A",
+        "muted": "#62646D",
+        "accent": "#2155CD",
+        "accent_hover": "#1A45A8",
         "success_bg": "#E9F7EF",
         "success_fg": "#15803D",
-        "danger_bg": "#FEECEC",
-        "danger_fg": "#DC2626",
+        "danger_bg": "#FDECEC",
+        "danger_fg": "#C92A2A",
         "row_alt": "#FAFAF8",
         "input_bg": "#FFFFFF",
     },
     "dark": {
-        "canvas": "#101113",
-        "card": "#181A1F",
+        "canvas": "#111215",
+        "card": "#191B20",
         "subtle": "#22252C",
         "hover": "#2B2F38",
-        "border": "#2C303A",
-        "ink": "#F2F3F5",
-        "muted": "#9AA2B1",
-        "accent": "#4F8BFF",
-        "accent_hover": "#6BA0FF",
+        "border": "#2A2D36",
+        "ink": "#EEF0F4",
+        "muted": "#9299A8",
+        "accent": "#5B8DEF",
+        "accent_hover": "#73A0F4",
         "success_bg": "#122B22",
         "success_fg": "#34D399",
-        "danger_bg": "#2E1618",
-        "danger_fg": "#F87171",
+        "danger_bg": "#2D1719",
+        "danger_fg": "#E05252",
         "row_alt": "#1D2026",
         "input_bg": "#14161A",
     },
@@ -371,6 +371,7 @@ class LanBeamDesktopApp:
         self.root.title(f"{__app_name__} Desktop v{__version__} — Wi-Fi AirDrop")
         self.root.geometry("1040x700")
         self.root.minsize(860, 580)
+        self._header_logo_img: Any = None
         try:
             from .server import STATIC_DIR
 
@@ -378,6 +379,9 @@ class LanBeamDesktopApp:
             if icon_png.is_file():
                 self._window_icon = tk.PhotoImage(file=str(icon_png))
                 self.root.iconphoto(True, self._window_icon)
+            header_png = STATIC_DIR / "icon-36.png"
+            if header_png.is_file():
+                self._header_logo_img = tk.PhotoImage(file=str(header_png))
         except Exception:
             pass
 
@@ -775,10 +779,15 @@ class LanBeamDesktopApp:
         cv = self.logo_canvas
         cv.delete("all")
         cv.configure(bg=c["card"])
-        # Rounded badge + LanBeam triangle beam mark
-        cv.create_rectangle(2, 2, 34, 34, fill=c["accent"], outline=c["accent"], width=1)
-        cv.create_polygon(18, 9, 28, 27, 8, 27, fill="", outline="#FFFFFF", width=2.4)
-        cv.create_oval(16, 20, 20, 24, fill="#FFFFFF", outline="")
+        if self._header_logo_img is not None:
+            cv.create_image(18, 18, image=self._header_logo_img)
+            return
+        # Clean fallback if PNG asset is unavailable
+        cv.create_rectangle(2, 2, 34, 34, fill="#2155CD", outline="#183D99", width=1)
+        cv.create_line(11, 18, 25, 18, fill="#FFFFFF", width=2)
+        cv.create_line(22, 15, 25, 18, 22, 21, fill="#FFFFFF", width=2)
+        cv.create_line(25, 25, 11, 25, fill="#FFFFFF", width=2)
+        cv.create_line(14, 22, 11, 25, 14, 28, fill="#FFFFFF", width=2)
 
     def _apply_theme(self) -> None:
         c = self._c

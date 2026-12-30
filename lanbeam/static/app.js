@@ -813,8 +813,45 @@
 
   // --- Actions -------------------------------------------------------------
 
+  function confirmAction(message, title) {
+    return new Promise((resolve) => {
+      const modal = $("confirm-modal");
+      const titleEl = $("confirm-title");
+      const msgEl = $("confirm-message");
+      const okBtn = $("confirm-ok-btn");
+      const cancelBtn = $("confirm-cancel-btn");
+      const backdrop = $("confirm-backdrop");
+
+      titleEl.textContent = title || (state.lang === "vi" ? "Xác nhận xóa" : "Confirm Deletion");
+      msgEl.textContent = message;
+      okBtn.textContent = t("delete");
+      cancelBtn.textContent = state.lang === "vi" ? "Hủy" : "Cancel";
+
+      const cleanup = (result) => {
+        modal.classList.add("hidden");
+        okBtn.removeEventListener("click", onOk);
+        cancelBtn.removeEventListener("click", onCancel);
+        backdrop.removeEventListener("click", onCancel);
+        document.removeEventListener("keydown", onKey);
+        resolve(result);
+      };
+      const onOk = () => cleanup(true);
+      const onCancel = () => cleanup(false);
+      const onKey = (ev) => {
+        if (ev.key === "Escape") onCancel();
+      };
+
+      okBtn.addEventListener("click", onOk);
+      cancelBtn.addEventListener("click", onCancel);
+      backdrop.addEventListener("click", onCancel);
+      document.addEventListener("keydown", onKey);
+      modal.classList.remove("hidden");
+      cancelBtn.focus();
+    });
+  }
+
   async function deleteFile(fileId) {
-    if (!window.confirm(t("delete_confirm"))) return;
+    if (!(await confirmAction(t("delete_confirm")))) return;
     try {
       await apiJson(`/api/files/${encodeURIComponent(fileId)}`, { method: "DELETE" });
       state.files = state.files.filter((f) => f.id !== fileId);
@@ -825,7 +862,7 @@
   }
 
   async function deleteText(textId) {
-    if (!window.confirm(t("delete_text_confirm"))) return;
+    if (!(await confirmAction(t("delete_text_confirm")))) return;
     try {
       await apiJson(`/api/texts/${encodeURIComponent(textId)}`, { method: "DELETE" });
       state.texts = state.texts.filter((x) => x.id !== textId);
@@ -837,7 +874,7 @@
 
   async function clearAllTexts() {
     if (state.texts.length === 0) return;
-    if (!window.confirm(t("clear_texts_confirm"))) return;
+    if (!(await confirmAction(t("clear_texts_confirm")))) return;
     try {
       await apiJson("/api/texts", { method: "DELETE" });
       state.texts = [];
