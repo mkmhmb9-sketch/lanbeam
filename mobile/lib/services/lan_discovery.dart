@@ -63,6 +63,22 @@ class LanDiscoveryService {
     return null;
   }
 
+  static Future<Set<String>> localIpAddresses() async {
+    final ips = <String>{'127.0.0.1'};
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLoopback: true,
+      );
+      for (final iface in interfaces) {
+        for (final addr in iface.addresses) {
+          ips.add(addr.address);
+        }
+      }
+    } catch (_) {}
+    return ips;
+  }
+
   static Future<List<String>> _localSubnetPrefixes() async {
     final prefixes = <String>{};
     try {
@@ -92,6 +108,7 @@ class LanDiscoveryService {
     int udpPort = discoveryUdpPort,
     Duration listenDuration = const Duration(milliseconds: 900),
     List<String>? extraTargets,
+    bool excludeSelf = true,
   }) {
     final controller = StreamController<DiscoveredComputer>();
     RawDatagramSocket? socket;
@@ -99,6 +116,7 @@ class LanDiscoveryService {
 
     () async {
       try {
+        final selfIps = excludeSelf ? await localIpAddresses() : const <String>{};
         socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
         socket!.broadcastEnabled = true;
 
@@ -112,6 +130,7 @@ class LanDiscoveryService {
             final json = jsonDecode(text);
             if (json is Map<String, dynamic> && json['app'] == 'LanBeam') {
               final ip = datagram.address.address;
+              if (excludeSelf && selfIps.contains(ip)) return;
               final port = (json['port'] as num?)?.toInt() ?? 8765;
               final key = '$ip:$port';
               if (seen.add(key) && !controller.isClosed) {
@@ -170,11 +189,13 @@ class LanDiscoveryService {
   static Stream<DiscoveredComputer> discover({
     int port = 8765,
     int batchSize = 32,
+    bool excludeSelf = true,
   }) async* {
     final seen = <String>{};
+    final selfIps = excludeSelf ? await localIpAddresses() : const <String>{};
 
     // 1. Fast UDP broadcast (finds LanBeam on any TCP port in <1s)
-    await for (final device in discoverViaUdp()) {
+    await for (final device in discoverViaUdp(excludeSelf: excludeSelf)) {
       if (seen.add(device.url)) {
         yield device;
       }
@@ -187,7 +208,9 @@ class LanDiscoveryService {
         final end = (start + batchSize - 1).clamp(1, 254);
         final futures = <Future<DiscoveredComputer?>>[];
         for (int host = start; host <= end; host++) {
-          futures.add(probeHost('$prefix.$host', port: port));
+          final candidateIp = '$prefix.$host';
+          if (excludeSelf && selfIps.contains(candidateIp)) continue;
+          futures.add(probeHost(candidateIp, port: port));
         }
         final results = await Future.wait(futures);
         for (final item in results) {

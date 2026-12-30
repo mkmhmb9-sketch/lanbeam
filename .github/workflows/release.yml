@@ -156,13 +156,14 @@ jobs:
           - **macOS**: Tải \`LanBeam-${TAG}-macOS.zip\` (đính kèm tự động ngay khi runner macOS hoàn tất).
           - **iPhone / iPad**: Quét mã QR trên màn hình máy tính hoặc điện thoại phát bằng Camera.
 
-          ### Nâng cấp nổi bật trong ${TAG} — Thiết kế lại Icon & Tinh chỉnh giao diện dịu mắt
-          - **Biểu tượng LanBeam mới (Nhận diện rõ ràng, hiện đại, không chói mắt)**: Thay thế logo tam giác cũ bằng biểu tượng **sóng Wi-Fi + hai mũi tên truyền 2 chiều** trên nền xanh slate-cobalt dịu mắt (\`#2557CC → #183D99\`), đồng bộ sắc nét trên Windows \`.ico\`, Android, iOS, Web UI và Desktop GUI.
+          ### Nâng cấp nổi bật trong ${TAG}
+          - **Sửa lỗi điện thoại tự hiển thị chính mình ở mục "Thiết bị trên cùng Wi-Fi"**: Lọc bỏ toàn bộ địa chỉ IP nội bộ của chính thiết bị khi quét UDP/HTTP và dừng trạm phát Wi-Fi ngay lập tức khi thoát màn hình Phát Wi-Fi.
+          - **Biểu tượng LanBeam mới (Nhận diện rõ ràng, hiện đại, không chói mắt)**: Biểu tượng **sóng Wi-Fi + hai mũi tên truyền 2 chiều** trên nền xanh slate-cobalt dịu mắt (\`#2557CC → #183D99\`), đồng bộ sắc nét trên Windows \`.ico\`, Android, iOS, Web UI và Desktop GUI.
           - **Android Adaptive Icon + Material You Monochrome**: Biểu tượng tự cắt gọn theo hình dáng launcher (tròn/vuông bo góc), hết viền trắng thừa kiểu cũ và hỗ trợ chế độ Themed Icons trên Android 13+.
-          - **Giao diện Mobile gọn gàng & thoáng hơn**: Đưa khung nhập IP thủ công cồng kềnh vào ngăn kéo dưới (Bottom Sheet) để màn hình chính tập trung vào Quét QR, Phát Wi-Fi 2 điện thoại và danh sách thiết bị xung quanh; loại bỏ lớp phủ màu đục Material 3.
-          - **Web UI tối ưu cho màn hình laptop 720p & Modal xác nhận đồng bộ**: Mã QR hiển thị gọn trong màn hình đầu tiên không cần cuộn, thay toàn bộ hộp thoại \`window.confirm()\` mặc định bằng modal tối giản đồng bộ Sáng/Tối.
-          - **Desktop GUI sắc nét hơn**: Thay icon vẽ đa giác bị răng cưa trên thanh tiêu đề bằng ảnh PNG khử răng cưa, đồng bộ bảng màu trung tính dịu mắt ở cả chế độ Sáng và Tối.
-          - Giữ nguyên toàn bộ tính năng **Chia sẻ trực tiếp giữa 2 điện thoại (Phone-to-Phone P2P)** từ \`v1.4.0\` và bộ bảo mật/ổn định từ \`v1.3.0\`.
+          - **Giao diện Mobile gọn gàng & thoáng hơn**: Đưa khung nhập IP thủ công vào ngăn kéo dưới (Bottom Sheet) và loại bỏ lớp phủ màu đục Material 3.
+          - **Web UI tối ưu cho màn hình laptop 720p & Modal xác nhận đồng bộ**: Mã QR hiển thị gọn trong màn hình đầu tiên không cần cuộn, thay hộp thoại \`window.confirm()\` bằng modal tối giản Sáng/Tối.
+          - **Desktop GUI sắc nét hơn**: Icon thanh tiêu đề PNG khử răng cưa và bảng màu trung tính dịu mắt ở cả chế độ Sáng và Tối.
+          - Giữ nguyên toàn bộ tính năng **Chia sẻ trực tiếp giữa 2 điện thoại (Phone-to-Phone P2P)** và bộ bảo mật/ổn định.
           EOF
           )
 

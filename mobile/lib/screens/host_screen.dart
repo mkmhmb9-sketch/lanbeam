@@ -59,17 +59,21 @@ class _HostScreenState extends State<HostScreen> {
     });
   }
 
+  Future<void> _stopServer() async {
+    final srv = _server;
+    _server = null;
+    if (srv != null) {
+      await srv.stop(cleanupStaging: true);
+    }
+    await NativeBridge.setKeepScreenOn(false);
+    await NativeBridge.stopHostService();
+  }
+
   @override
   void dispose() {
     _shareSub?.cancel();
     _textCtrl.dispose();
-    final srv = _server;
-    _server = null;
-    if (srv != null) {
-      unawaited(srv.stop(cleanupStaging: true));
-    }
-    unawaited(NativeBridge.setKeepScreenOn(false));
-    unawaited(NativeBridge.stopHostService());
+    unawaited(_stopServer());
     super.dispose();
   }
 
@@ -415,11 +419,17 @@ class _HostScreenState extends State<HostScreen> {
         return PopScope(
           canPop: (srv?.connectedPeersCount ?? 0) == 0,
           onPopInvokedWithResult: (didPop, _) async {
-            if (didPop) return;
+            if (didPop) {
+              unawaited(_stopServer());
+              return;
+            }
             final nav = Navigator.of(context);
             final shouldLeave = await _confirmStopIfPeersConnected();
             if (shouldLeave && mounted) {
-              nav.pop();
+              await _stopServer();
+              if (mounted) {
+                nav.pop();
+              }
             }
           },
           child: Scaffold(

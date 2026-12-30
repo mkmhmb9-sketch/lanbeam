@@ -379,6 +379,46 @@ void main() {
     });
   });
 
+  test('LanDiscoveryService excludes local device IP by default during UDP discovery', () async {
+    final sock = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+    sock.listen((event) {
+      if (event != RawSocketEvent.read) return;
+      final dg = sock.receive();
+      if (dg == null) return;
+      final reply = utf8.encode(jsonEncode({
+        'ok': true,
+        'app': 'LanBeam',
+        'version': '1.5.1',
+        'host_name': 'SelfPhone',
+        'port': 8765,
+        'device_type': 'mobile',
+        'pin_required': false,
+      }));
+      sock.send(reply, dg.address, dg.port);
+    });
+
+    try {
+      final filtered = await LanDiscoveryService.discoverViaUdp(
+        udpPort: sock.port,
+        listenDuration: const Duration(milliseconds: 350),
+        extraTargets: const ['127.0.0.1'],
+        excludeSelf: true,
+      ).toList();
+      expect(filtered, isEmpty);
+
+      final unfiltered = await LanDiscoveryService.discoverViaUdp(
+        udpPort: sock.port,
+        listenDuration: const Duration(milliseconds: 350),
+        extraTargets: const ['127.0.0.1'],
+        excludeSelf: false,
+      ).toList();
+      expect(unfiltered.length, 1);
+      expect(unfiltered.first.hostName, 'SelfPhone');
+    } finally {
+      sock.close();
+    }
+  });
+
   testWidgets('LanBeamMobileApp renders ConnectScreen with QR & Phone-to-Phone Host CTAs',
       (tester) async {
     await tester.pumpWidget(const LanBeamMobileApp());
