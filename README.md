@@ -16,8 +16,13 @@ Vào trang **[GitHub Releases (Bản mới nhất `v1.5.1`)](https://github.com/
 | **Android (Khuyên dùng)** | `LanBeam-v1.5.1-Android-arm64.apk` | Bản gọn nhẹ (~24 MB), hỗ trợ **Chia sẻ trực tiếp giữa 2 điện thoại** & cài đè cập nhật |
 | **Android (Máy cũ 32-bit)** | `LanBeam-v1.5.1-Android-universal.apk` | Bản đa kiến trúc dự phòng |
 | **Linux (x64)** | `LanBeam-v1.5.1-Linux` | `chmod +x` rồi chạy trực tiếp |
-| **macOS** | `LanBeam-v1.5.1-macOS.zip` | Giải nén và mở `LanBeam.app` |
+| **macOS** | Chạy trực tiếp bằng Python 3 | Chạy `python3 lanbeam_app.py` hoặc mở [`LanBeam-macOS.command`](launchers/LanBeam-macOS.command) (không cần cài thư viện ngoài) |
 | **iPhone / iPad** | Không cần tải (Quét QR) | Mở camera quét QR trên PC **hoặc điện thoại Android phát LanBeam** |
+
+> [!NOTE]
+> **Lưu ý khi cài đặt lần đầu:** Vì LanBeam là phần mềm mã nguồn mở miễn phí (không mua chứng chỉ ký số thương mại):
+> - **Windows**: Nếu xuất hiện cảnh báo *Windows protected your PC (SmartScreen)*, bấm **More info** → **Run anyway**. Khi Windows Firewall hỏi quyền mạng, tích chọn **Private networks** để điện thoại kết nối được qua Wi-Fi.
+> - **Android**: Cho phép trình duyệt/trình quản lý tệp cài đặt tệp `.apk` (*Cài đặt ứng dụng không xác định*). Các bản cập nhật sau cài đè trực tiếp không cần gỡ bản cũ.
 
 ---
 

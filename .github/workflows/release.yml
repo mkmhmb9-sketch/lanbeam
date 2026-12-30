@@ -153,8 +153,10 @@ jobs:
           - **Android (Khuyên dùng — bản nhẹ)**: Tải \`LanBeam-${TAG}-Android-arm64.apk\` (~24 MB, ký bằng Release Key cố định để cập nhật đè mượt mà).
           - **Android (Dự phòng máy cũ 32-bit/x86)**: Tải \`LanBeam-${TAG}-Android-universal.apk\`.
           - **Linux (x64)**: Tải \`LanBeam-${TAG}-Linux\` → Chạy \`chmod +x LanBeam-${TAG}-Linux && ./LanBeam-${TAG}-Linux\`.
-          - **macOS**: Tải \`LanBeam-${TAG}-macOS.zip\` (đính kèm tự động ngay khi runner macOS hoàn tất).
+          - **macOS**: Chạy trực tiếp bằng Python 3 (\`python3 lanbeam_app.py\` hoặc mở \`launchers/LanBeam-macOS.command\`, không cần cài thêm thư viện).
           - **iPhone / iPad**: Quét mã QR trên màn hình máy tính hoặc điện thoại phát bằng Camera.
+
+          > **Lưu ý lần đầu chạy trên Windows:** Vì là phần mềm mã nguồn mở miễn phí (không có chứng chỉ ký số thương mại), nếu hiện *Windows protected your PC (SmartScreen)*, hãy bấm **More info → Run anyway** và cho phép quyền **Private networks** khi Windows Firewall hỏi.
 
           ### Nâng cấp nổi bật trong ${TAG}
           - **Sửa lỗi điện thoại tự hiển thị chính mình ở mục "Thiết bị trên cùng Wi-Fi"**: Lọc bỏ toàn bộ địa chỉ IP nội bộ của chính thiết bị khi quét UDP/HTTP và dừng trạm phát Wi-Fi ngay lập tức khi thoát màn hình Phát Wi-Fi.
