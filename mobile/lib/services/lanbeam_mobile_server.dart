@@ -154,6 +154,13 @@ class LanBeamMobileServer {
   static const int maxPinFailures = 5;
   static const Duration lockoutDuration = Duration(seconds: 60);
   static const Duration sessionTtl = Duration(hours: 12);
+  static const int _uploadDiskFlushBytes = 2 * 1024 * 1024;
+  static final List<int> _cachedWebUiBytes = utf8.encode(mobileHostWebUiHtml);
+  static final RegExp _fileServeRe =
+      RegExp(r'^/api/files/([a-zA-Z0-9_-]+)/(download|preview)$');
+  static final RegExp _fileDeleteRe = RegExp(r'^/api/files/([a-zA-Z0-9_-]+)$');
+  static final RegExp _textDeleteRe = RegExp(r'^/api/texts/([a-zA-Z0-9_-]+)$');
+  static final RegExp _rangeRe = RegExp(r'^bytes=(\d*)-(\d*)$');
 
   static const Set<String> _textPlainPreviewExts = {
     '.html',
@@ -324,7 +331,7 @@ class LanBeamMobileServer {
           final reply = utf8.encode(jsonEncode({
             'ok': true,
             'app': 'LanBeam',
-            'version': '1.5.1',
+            'version': '1.6.0',
             'host_name': displayName,
             'port': port,
             'scheme': 'http',
@@ -650,7 +657,7 @@ class LanBeamMobileServer {
           await _sendJson(req.response, {
             'ok': true,
             'app': 'LanBeam',
-            'version': '1.5.1',
+            'version': '1.6.0',
             'host_name': displayName,
             'port': port,
             'scheme': 'http',
@@ -664,7 +671,7 @@ class LanBeamMobileServer {
           final primaryIp = _addresses.isNotEmpty ? _addresses.first.ip : '127.0.0.1';
           await _sendJson(req.response, {
             'app': 'LanBeam',
-            'version': '1.5.1',
+            'version': '1.6.0',
             'host_name': displayName,
             'scheme': 'http',
             'device_type': 'mobile',
@@ -708,8 +715,7 @@ class LanBeamMobileServer {
           }
           return;
         }
-        final fileMatch =
-            RegExp(r'^/api/files/([a-zA-Z0-9_-]+)/(download|preview)$').firstMatch(path);
+        final fileMatch = _fileServeRe.firstMatch(path);
         if (fileMatch != null) {
           if (await _requireAuth(req)) {
             await _handleFileServe(
@@ -745,7 +751,7 @@ class LanBeamMobileServer {
           }
           return;
         }
-        final fileDel = RegExp(r'^/api/files/([a-zA-Z0-9_-]+)$').firstMatch(path);
+        final fileDel = _fileDeleteRe.firstMatch(path);
         if (fileDel != null) {
           if (await _requireAuth(req) && await _requireWritable(req)) {
             final ok = deleteFile(fileDel.group(1)!);
@@ -758,7 +764,7 @@ class LanBeamMobileServer {
           }
           return;
         }
-        final textDel = RegExp(r'^/api/texts/([a-zA-Z0-9_-]+)$').firstMatch(path);
+        final textDel = _textDeleteRe.firstMatch(path);
         if (textDel != null) {
           if (await _requireAuth(req) && await _requireWritable(req)) {
             final ok = deleteText(textDel.group(1)!);
@@ -821,7 +827,7 @@ class LanBeamMobileServer {
       }
     }
 
-    final bytes = utf8.encode(mobileHostWebUiHtml);
+    final bytes = _cachedWebUiBytes;
     req.response.statusCode = HttpStatus.ok;
     req.response.headers.contentType = ContentType.html;
     req.response.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
@@ -904,12 +910,18 @@ class LanBeamMobileServer {
     final watch = Stopwatch()..start();
     int lastReportMs = 0;
     int received = 0;
+    int unflushed = 0;
     bool completed = false;
 
     try {
       await for (final chunk in req) {
         sink.add(chunk);
         received += chunk.length;
+        unflushed += chunk.length;
+        if (unflushed >= _uploadDiskFlushBytes) {
+          await sink.flush();
+          unflushed = 0;
+        }
         final elapsedMs = watch.elapsedMilliseconds;
         if (elapsedMs - lastReportMs >= 120) {
           lastReportMs = elapsedMs;
@@ -997,8 +1009,20 @@ class LanBeamMobileServer {
     int status = HttpStatus.ok;
 
     final rangeHdr = req.headers.value(HttpHeaders.rangeHeader);
+    String? previewEtag;
+    if (inline && rangeHdr == null) {
+      previewEtag = '"${rec.id}-$fileSize"';
+      if (req.headers.value(HttpHeaders.ifNoneMatchHeader) == previewEtag) {
+        req.response.statusCode = HttpStatus.notModified;
+        req.response.headers.set(HttpHeaders.etagHeader, previewEtag);
+        req.response.headers.set(HttpHeaders.cacheControlHeader, 'private, max-age=3600');
+        await req.response.close();
+        return;
+      }
+    }
+
     if (rangeHdr != null && fileSize > 0) {
-      final m = RegExp(r'^bytes=(\d*)-(\d*)$').firstMatch(rangeHdr.trim());
+      final m = _rangeRe.firstMatch(rangeHdr.trim());
       if (m == null || (m.group(1)!.isEmpty && m.group(2)!.isEmpty)) {
         req.response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
         req.response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$fileSize');
@@ -1057,6 +1081,10 @@ class LanBeamMobileServer {
     );
     req.response.headers.set('X-Content-Type-Options', 'nosniff');
     req.response.headers.set('Referrer-Policy', 'no-referrer');
+    if (previewEtag != null) {
+      req.response.headers.set(HttpHeaders.etagHeader, previewEtag);
+      req.response.headers.set(HttpHeaders.cacheControlHeader, 'private, max-age=3600');
+    }
     if (csp != null) {
       req.response.headers.set('Content-Security-Policy', csp);
     }

@@ -414,12 +414,22 @@
       } catch {}
     });
 
+    let filesRenderScheduled = false;
+    const scheduleRenderFiles = () => {
+      if (filesRenderScheduled) return;
+      filesRenderScheduled = true;
+      requestAnimationFrame(() => {
+        filesRenderScheduled = false;
+        renderFiles();
+      });
+    };
+
     es.addEventListener("file_added", (ev) => {
       try {
         const file = JSON.parse(ev.data);
         if (!state.files.some((f) => f.id === file.id)) {
           state.files.unshift(file);
-          renderFiles();
+          scheduleRenderFiles();
           showToast(`${t("file_received")} ${file.name}`);
         }
       } catch {}
@@ -431,7 +441,7 @@
         const idx = state.files.findIndex((f) => f.id === updated.id);
         if (idx >= 0) {
           state.files[idx] = updated;
-          renderFiles();
+          scheduleRenderFiles();
         }
       } catch {}
     });
@@ -440,7 +450,7 @@
       try {
         const { id } = JSON.parse(ev.data);
         state.files = state.files.filter((f) => f.id !== id);
-        renderFiles();
+        scheduleRenderFiles();
       } catch {}
     });
 
@@ -1067,10 +1077,12 @@
       }
     });
 
-    // Search files
+    // Search files (debounced for smooth typing with hundreds of shared files)
+    let searchTimer = null;
     $("file-search").addEventListener("input", (ev) => {
       state.searchQuery = ev.target.value;
-      renderFiles();
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(renderFiles, 80);
     });
 
     // Category filter chips

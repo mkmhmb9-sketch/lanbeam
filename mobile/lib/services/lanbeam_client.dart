@@ -57,10 +57,15 @@ class LanBeamClient {
   }) : baseUrl = baseUrl.endsWith('/')
             ? baseUrl.substring(0, baseUrl.length - 1)
             : baseUrl {
-    _http = HttpClient()..connectionTimeout = timeout;
+    _http = HttpClient()
+      ..connectionTimeout = timeout
+      ..idleTimeout = const Duration(seconds: 30)
+      ..maxConnectionsPerHost = 6;
   }
 
-  static const int _flushIntervalBytes = 256 * 1024;
+  static const int _flushIntervalBytes = 1024 * 1024;
+  static const int _diskFlushIntervalBytes = 2 * 1024 * 1024;
+  static const int _progressThrottleMs = 100;
 
   final String baseUrl;
   String? pin;
@@ -81,7 +86,7 @@ class LanBeamClient {
       '$baseUrl/api/files/${Uri.encodeComponent(fileId)}/preview';
 
   void _applyAuthHeaders(HttpClientRequest req, {bool includePinFallback = true}) {
-    req.headers.set('User-Agent', 'LanBeamMobile/1.4 (${Platform.operatingSystem})');
+    req.headers.set('User-Agent', 'LanBeamMobile/1.6 (${Platform.operatingSystem})');
     if (_sessionCookie != null && _sessionCookie!.isNotEmpty) {
       req.headers.set('Cookie', _sessionCookie!);
     } else if (includePinFallback && pin != null && pin!.isNotEmpty) {
@@ -187,6 +192,8 @@ class LanBeamClient {
       } catch (_) {}
     });
 
+    final watch = Stopwatch()..start();
+    int lastReportMs = -_progressThrottleMs;
     int sent = 0;
     int unflushed = 0;
     try {
@@ -201,7 +208,13 @@ class LanBeamClient {
         if (unflushed >= _flushIntervalBytes) {
           await req.flush();
           unflushed = 0;
-          onProgress?.call(sent, totalBytes);
+        }
+        if (onProgress != null) {
+          final nowMs = watch.elapsedMilliseconds;
+          if (nowMs - lastReportMs >= _progressThrottleMs) {
+            lastReportMs = nowMs;
+            onProgress(sent, totalBytes);
+          }
         }
       }
       if (unflushed > 0) {
@@ -249,6 +262,7 @@ class LanBeamClient {
     );
     final req = await _http.getUrl(uri);
     _applyAuthHeaders(req);
+    req.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
     cancelToken?.onCancel(() {
       try {
         req.abort(const TransferCancelledException());
@@ -276,7 +290,10 @@ class LanBeamClient {
     }
 
     final sink = outFile.openWrite();
+    final watch = Stopwatch()..start();
+    int lastReportMs = -_progressThrottleMs;
     int received = 0;
+    int unflushed = 0;
     final total = resp.contentLength > 0 ? resp.contentLength : item.size;
     bool completed = false;
     try {
@@ -286,9 +303,21 @@ class LanBeamClient {
         }
         sink.add(chunk);
         received += chunk.length;
-        onProgress?.call(received, total);
+        unflushed += chunk.length;
+        if (unflushed >= _diskFlushIntervalBytes) {
+          await sink.flush();
+          unflushed = 0;
+        }
+        if (onProgress != null) {
+          final nowMs = watch.elapsedMilliseconds;
+          if (nowMs - lastReportMs >= _progressThrottleMs) {
+            lastReportMs = nowMs;
+            onProgress(received, total);
+          }
+        }
       }
       await sink.flush();
+      onProgress?.call(received, total);
       completed = true;
     } catch (err) {
       if (cancelToken?.isCancelled == true || err is TransferCancelledException) {

@@ -106,7 +106,7 @@ class LanDiscoveryService {
   /// Phase 1: Instant UDP broadcast discovery (<100ms, discovers computers & phones on ANY port).
   static Stream<DiscoveredComputer> discoverViaUdp({
     int udpPort = discoveryUdpPort,
-    Duration listenDuration = const Duration(milliseconds: 900),
+    Duration listenDuration = const Duration(milliseconds: 750),
     List<String>? extraTargets,
     bool excludeSelf = true,
   }) {
@@ -163,7 +163,7 @@ class LanDiscoveryService {
             } catch (_) {}
           }
           if (attempt == 0) {
-            await Future<void>.delayed(const Duration(milliseconds: 220));
+            await Future<void>.delayed(const Duration(milliseconds: 180));
           }
         }
 
@@ -185,10 +185,10 @@ class LanDiscoveryService {
     return controller.stream;
   }
 
-  /// Combined discovery: instant UDP broadcast first, then HTTP /api/ping subnet fallback.
+  /// Combined discovery: instant UDP broadcast first, then fast parallel HTTP /api/ping fallback.
   static Stream<DiscoveredComputer> discover({
     int port = 8765,
-    int batchSize = 32,
+    int batchSize = 64,
     bool excludeSelf = true,
   }) async* {
     final seen = <String>{};
@@ -210,7 +210,13 @@ class LanDiscoveryService {
         for (int host = start; host <= end; host++) {
           final candidateIp = '$prefix.$host';
           if (excludeSelf && selfIps.contains(candidateIp)) continue;
-          futures.add(probeHost(candidateIp, port: port));
+          futures.add(
+            probeHost(
+              candidateIp,
+              port: port,
+              timeout: const Duration(milliseconds: 220),
+            ),
+          );
         }
         final results = await Future.wait(futures);
         for (final item in results) {

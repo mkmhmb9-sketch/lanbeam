@@ -390,6 +390,9 @@ class LanBeamDesktopApp:
         self._file_id_map: dict[str, dict[str, Any]] = {}
         self._text_id_list: list[dict[str, Any]] = []
         self._toast_timer: str | None = None
+        self._files_refresh_job: str | None = None
+        self._texts_refresh_job: str | None = None
+        self._stats_refresh_job: str | None = None
         self._search_is_placeholder = True
 
         # Reactive Tk variables
@@ -405,7 +408,7 @@ class LanBeamDesktopApp:
         self.var_read_only = tk.BooleanVar(value=False)
         self.var_auto_clip = tk.BooleanVar(value=True)
 
-        self.var_search.trace_add("write", lambda *_: self._refresh_files())
+        self.var_search.trace_add("write", lambda *_: self._schedule_files_refresh(delay_ms=60))
 
         self._build_layout()
         self._apply_theme()
@@ -1098,21 +1101,63 @@ class LanBeamDesktopApp:
                     y0 = offset + (r + border) * cell
                     canvas.create_rectangle(x0, y0, x0 + cell, y0 + cell, fill="#111214", outline="")
 
-    # --- Store Event Handling (Thread-Safe) ---------------------------------
+    # --- Store Event Handling (Thread-Safe & Coalesced) ---------------------
+
+    def _schedule_files_refresh(self, delay_ms: int = 45) -> None:
+        if self._files_refresh_job is not None:
+            try:
+                self.root.after_cancel(self._files_refresh_job)
+            except Exception:
+                pass
+        def _run() -> None:
+            self._files_refresh_job = None
+            self._refresh_files()
+        try:
+            self._files_refresh_job = self.root.after(delay_ms, _run)
+        except Exception:
+            pass
+
+    def _schedule_texts_refresh(self, delay_ms: int = 45) -> None:
+        if self._texts_refresh_job is not None:
+            try:
+                self.root.after_cancel(self._texts_refresh_job)
+            except Exception:
+                pass
+        def _run() -> None:
+            self._texts_refresh_job = None
+            self._refresh_texts()
+        try:
+            self._texts_refresh_job = self.root.after(delay_ms, _run)
+        except Exception:
+            pass
+
+    def _schedule_stats_refresh(self, delay_ms: int = 45) -> None:
+        if self._stats_refresh_job is not None:
+            try:
+                self.root.after_cancel(self._stats_refresh_job)
+            except Exception:
+                pass
+        def _run() -> None:
+            self._stats_refresh_job = None
+            self._refresh_stats()
+        try:
+            self._stats_refresh_job = self.root.after(delay_ms, _run)
+        except Exception:
+            pass
 
     def _on_store_event(self, event_type: str, data: dict[str, Any]) -> None:
         def _apply() -> None:
             if event_type in {"file_added", "file_deleted", "file_updated", "files_reloaded"}:
-                self._refresh_files()
-                self._refresh_stats()
+                self._schedule_files_refresh()
+                self._schedule_stats_refresh()
                 if event_type == "file_added" and data.get("name"):
                     self._show_toast(f"{self._tr('new_file_toast')} {data['name']}")
             elif event_type in {"text_added", "text_deleted", "texts_cleared"}:
-                self._refresh_texts()
+                self._schedule_texts_refresh()
                 if event_type == "text_added":
                     self._show_toast(self._tr("new_text_toast"))
             elif event_type == "peers_updated":
-                self._refresh_stats()
+                self._schedule_stats_refresh()
 
         try:
             self.root.after(0, _apply)

@@ -158,14 +158,11 @@ jobs:
 
           > **Lưu ý lần đầu chạy trên Windows:** Vì là phần mềm mã nguồn mở miễn phí (không có chứng chỉ ký số thương mại), nếu hiện *Windows protected your PC (SmartScreen)*, hãy bấm **More info → Run anyway** và cho phép quyền **Private networks** khi Windows Firewall hỏi.
 
-          ### Nâng cấp nổi bật trong ${TAG}
-          - **Sửa lỗi điện thoại tự hiển thị chính mình ở mục "Thiết bị trên cùng Wi-Fi"**: Lọc bỏ toàn bộ địa chỉ IP nội bộ của chính thiết bị khi quét UDP/HTTP và dừng trạm phát Wi-Fi ngay lập tức khi thoát màn hình Phát Wi-Fi.
-          - **Biểu tượng LanBeam mới (Nhận diện rõ ràng, hiện đại, không chói mắt)**: Biểu tượng **sóng Wi-Fi + hai mũi tên truyền 2 chiều** trên nền xanh slate-cobalt dịu mắt (\`#2557CC → #183D99\`), đồng bộ sắc nét trên Windows \`.ico\`, Android, iOS, Web UI và Desktop GUI.
-          - **Android Adaptive Icon + Material You Monochrome**: Biểu tượng tự cắt gọn theo hình dáng launcher (tròn/vuông bo góc), hết viền trắng thừa kiểu cũ và hỗ trợ chế độ Themed Icons trên Android 13+.
-          - **Giao diện Mobile gọn gàng & thoáng hơn**: Đưa khung nhập IP thủ công vào ngăn kéo dưới (Bottom Sheet) và loại bỏ lớp phủ màu đục Material 3.
-          - **Web UI tối ưu cho màn hình laptop 720p & Modal xác nhận đồng bộ**: Mã QR hiển thị gọn trong màn hình đầu tiên không cần cuộn, thay hộp thoại \`window.confirm()\` bằng modal tối giản Sáng/Tối.
-          - **Desktop GUI sắc nét hơn**: Icon thanh tiêu đề PNG khử răng cưa và bảng màu trung tính dịu mắt ở cả chế độ Sáng và Tối.
-          - Giữ nguyên toàn bộ tính năng **Chia sẻ trực tiếp giữa 2 điện thoại (Phone-to-Phone P2P)** và bộ bảo mật/ổn định.
+          ### Tối ưu hiệu năng & dung lượng trong ${TAG}
+          - **Tăng tốc truyền tệp trên Python Server**: Nâng kích thước khối truyền từ 256 KB lên **1 MB** kèm bộ đệm tái sử dụng (\`readinto\`), bật \`TCP_NODELAY\` & bộ đệm socket 1 MB, cache tệp tĩnh (raw + gzip + \`ETag\`) trong RAM và thêm cache \`ETag\`/\`304\` cho ảnh xem trước (thumbnail tải tức thì không tải lại).
+          - **Tối ưu tốc độ & chống tràn RAM trên Mobile**: Giới hạn tần suất cập nhật giao diện tiến trình xuống **10 lần/giây** thay vì gọi \`setState()\` hàng nghìn lần/giây theo từng gói TCP, tăng khối flush upload lên 1 MB, thêm cơ chế xả đĩa 2 MB chống tràn RAM khi nhận/tải video dung lượng nhiều GB, và tăng tốc dò thiết bị LAN.
+          - **Thu gọn dung lượng tệp \`.apk\` Android**: Bật nén mã **R8 (\`isMinifyEnabled\`)** và loại bỏ tài nguyên thừa (\`isShrinkResources\`) kèm bộ luật ProGuard an toàn.
+          - **Mượt hơn khi chia sẻ hàng trăm tệp**: Dùng thread pool giới hạn cho băm SHA-256, sửa độ phức tạp O(N^2) → O(N) khi thêm thư mục lớn, đồng thời gom sự kiện vẽ lại (coalescing/debounce) trên cả Desktop GUI và Web UI.
           EOF
           )
 

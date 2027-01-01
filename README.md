@@ -8,14 +8,14 @@
 
 ## Tải về & Cài đặt ngay (Releases)
 
-Vào trang **[GitHub Releases (Bản mới nhất `v1.5.1`)](https://github.com/mkmhmb9-sketch/lanbeam/releases/latest)** để tải sẵn tệp cài đặt, không cần cài Python hay Flutter:
+Vào trang **[GitHub Releases (Bản mới nhất `v1.6.0`)](https://github.com/mkmhmb9-sketch/lanbeam/releases/latest)** để tải sẵn tệp cài đặt, không cần cài Python hay Flutter:
 
 | Thiết bị | Tệp tải về trong Releases | Cách dùng |
 |---|---|---|
-| **Windows (PC)** | `LanBeam-v1.5.1-Windows.exe` | Nhấp đúp để chạy ngay (có icon LanBeam) |
-| **Android (Khuyên dùng)** | `LanBeam-v1.5.1-Android-arm64.apk` | Bản gọn nhẹ (~24 MB), hỗ trợ **Chia sẻ trực tiếp giữa 2 điện thoại** & cài đè cập nhật |
-| **Android (Máy cũ 32-bit)** | `LanBeam-v1.5.1-Android-universal.apk` | Bản đa kiến trúc dự phòng |
-| **Linux (x64)** | `LanBeam-v1.5.1-Linux` | `chmod +x` rồi chạy trực tiếp |
+| **Windows (PC)** | `LanBeam-v1.6.0-Windows.exe` | Nhấp đúp để chạy ngay (có icon LanBeam) |
+| **Android (Khuyên dùng)** | `LanBeam-v1.6.0-Android-arm64.apk` | Bản gọn nhẹ (~24 MB), hỗ trợ **Chia sẻ trực tiếp giữa 2 điện thoại** & cài đè cập nhật |
+| **Android (Máy cũ 32-bit)** | `LanBeam-v1.6.0-Android-universal.apk` | Bản đa kiến trúc dự phòng |
+| **Linux (x64)** | `LanBeam-v1.6.0-Linux` | `chmod +x` rồi chạy trực tiếp |
 | **macOS** | Chạy trực tiếp bằng Python 3 | Chạy `python3 lanbeam_app.py` hoặc mở [`LanBeam-macOS.command`](launchers/LanBeam-macOS.command) (không cần cài thư viện ngoài) |
 | **iPhone / iPad** | Không cần tải (Quét QR) | Mở camera quét QR trên PC **hoặc điện thoại Android phát LanBeam** |
 

@@ -11,13 +11,14 @@ import shutil
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO
 
 from .security import resolve_safe_path, sanitize_filename, secure_delete_temp, unique_path
 
-CHUNK_SIZE = 256 * 1024
+CHUNK_SIZE = 1024 * 1024
 ASYNC_HASH_THRESHOLD = 4 * 1024 * 1024
 MAX_TEXT_SNIPPETS = 200
 MAX_TEXT_LENGTH = 50_000
@@ -116,6 +117,7 @@ class ShareStore:
         self._texts: list[TextSnippet] = []
         self._subscribers: dict[str, EventSubscriber] = {}
         self._listeners: list[Any] = []
+        self._hash_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="lanbeam-hash")
         self._load_existing_directory(cleanup_all_temps=True)
 
     def _cleanup_orphaned_temps(self, max_age_seconds: float | None = None) -> None:
@@ -138,12 +140,14 @@ class ShareStore:
 
     def _compute_sha256(self, path: Path) -> str:
         digest = hashlib.sha256()
+        buf = bytearray(CHUNK_SIZE)
+        mv = memoryview(buf)
         with path.open("rb") as fh:
             while True:
-                chunk = fh.read(CHUNK_SIZE)
-                if not chunk:
+                n = fh.readinto(buf)
+                if not n:
                     break
-                digest.update(chunk)
+                digest.update(mv[:n])
         return digest.hexdigest()
 
     def _schedule_background_hash(self, record: SharedFile) -> None:
@@ -160,7 +164,10 @@ class ShareStore:
                 snapshot = current.to_dict()
             self.broadcast("file_updated", snapshot)
 
-        threading.Thread(target=_worker, daemon=True, name=f"lanbeam-hash-{record.id}").start()
+        try:
+            self._hash_pool.submit(_worker)
+        except RuntimeError:
+            pass
 
     def _make_record(self, path: Path, sender: str, managed: bool, sha256: str | None = None) -> SharedFile:
         stat = path.stat()
@@ -281,8 +288,9 @@ class ShareStore:
                 except OSError:
                     continue
         with self._lock:
+            existing_paths = {f.path for f in self._files.values()}
             for file_path in candidates:
-                if any(f.path == file_path for f in self._files.values()):
+                if file_path in existing_paths:
                     continue
                 try:
                     record = self._make_record(file_path, sender=sender, managed=False)
@@ -290,6 +298,7 @@ class ShareStore:
                     continue
                 record.created_at = time.time()
                 self._files[record.id] = record
+                existing_paths.add(file_path)
                 added.append(record)
         for record in added:
             self.broadcast("file_added", record.to_dict())
@@ -310,31 +319,54 @@ class ShareStore:
         tmp_path = self.storage_dir / f".lanbeam_tmp_{uuid.uuid4().hex}"
         digest = hashlib.sha256()
         total_written = 0
+        readinto = getattr(stream, "readinto", None)
 
         try:
-            with tmp_path.open("wb") as out:
+            with tmp_path.open("wb", buffering=CHUNK_SIZE) as out:
                 remaining = content_length
-                while True:
-                    to_read = CHUNK_SIZE if remaining is None else min(CHUNK_SIZE, remaining)
-                    if to_read <= 0:
-                        break
-                    chunk = stream.read(to_read)
-                    if not chunk:
-                        break
-                    total_written += len(chunk)
-                    if self.max_file_size is not None and total_written > self.max_file_size:
-                        raise ValueError(f"File exceeds maximum allowed size ({self.max_file_size} bytes)")
-                    out.write(chunk)
-                    digest.update(chunk)
-                    if remaining is not None:
-                        remaining -= len(chunk)
+                if callable(readinto):
+                    buf = bytearray(CHUNK_SIZE)
+                    mv = memoryview(buf)
+                    while True:
+                        to_read = CHUNK_SIZE if remaining is None else min(CHUNK_SIZE, remaining)
+                        if to_read <= 0:
+                            break
+                        n = readinto(mv[:to_read])
+                        if not n:
+                            break
+                        total_written += n
+                        if self.max_file_size is not None and total_written > self.max_file_size:
+                            raise ValueError(f"File exceeds maximum allowed size ({self.max_file_size} bytes)")
+                        slice_view = mv[:n]
+                        out.write(slice_view)
+                        digest.update(slice_view)
+                        if remaining is not None:
+                            remaining -= n
+                else:
+                    while True:
+                        to_read = CHUNK_SIZE if remaining is None else min(CHUNK_SIZE, remaining)
+                        if to_read <= 0:
+                            break
+                        chunk = stream.read(to_read)
+                        if not chunk:
+                            break
+                        total_written += len(chunk)
+                        if self.max_file_size is not None and total_written > self.max_file_size:
+                            raise ValueError(f"File exceeds maximum allowed size ({self.max_file_size} bytes)")
+                        out.write(chunk)
+                        digest.update(chunk)
+                        if remaining is not None:
+                            remaining -= len(chunk)
 
             if content_length is not None and total_written < content_length:
                 raise IOError("Upload interrupted before completing all bytes")
 
             with self._lock:
                 dest_path = unique_path(self.storage_dir, safe_name)
-                shutil.move(str(tmp_path), str(dest_path))
+                try:
+                    os.replace(str(tmp_path), str(dest_path))
+                except OSError:
+                    shutil.move(str(tmp_path), str(dest_path))
                 record = self._make_record(
                     dest_path,
                     sender=sender,
@@ -504,3 +536,6 @@ class ShareStore:
                 "text_count": len(self._texts),
                 "connected_peers": len(self._subscribers),
             }
+
+    def close(self) -> None:
+        self._hash_pool.shutdown(wait=False)

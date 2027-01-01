@@ -48,6 +48,11 @@ def _resolve_static_dir() -> Path:
 
 STATIC_DIR = _resolve_static_dir()
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+_FILE_SERVE_RE = re.compile(r"/api/files/([a-zA-Z0-9_-]+)/(download|preview)")
+_FILE_DELETE_RE = re.compile(r"/api/files/([a-zA-Z0-9_-]+)")
+_TEXT_DELETE_RE = re.compile(r"/api/texts/([a-zA-Z0-9_-]+)")
+_STATIC_CACHE_LOCK = threading.Lock()
+_STATIC_CACHE: dict[Path, tuple[int, int, bytes, bytes | None, str]] = {}
 _PRECOMPRESSED_EXTS = frozenset(
     {
         ".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".3gp",
@@ -220,6 +225,7 @@ class LanBeamServer(ThreadingHTTPServer):
         if self._discovery is not None:
             self._discovery.stop()
         super().shutdown()
+        self.store.close()
 
 
 def _parse_multipart_upload(content_type: str, body: bytes) -> list[tuple[str, bytes]]:
@@ -240,7 +246,17 @@ def _parse_multipart_upload(content_type: str, body: bytes) -> list[tuple[str, b
 class LanBeamRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = 60
+    rbufsize = 256 * 1024
+    disable_nagle_algorithm = True
     server: LanBeamServer  # type: ignore[assignment]
+
+    def setup(self) -> None:
+        super().setup()
+        try:
+            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1024 * 1024)
+            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024 * 1024)
+        except OSError:
+            pass
 
     def log_message(self, format: str, *args: Any) -> None:
         # Suppress noisy per-request stderr logs by default; CLI logs key transfer events.
@@ -402,7 +418,7 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
             return
 
         # /api/files/<id>/download or /api/files/<id>/preview
-        file_match = re.fullmatch(r"/api/files/([a-zA-Z0-9_-]+)/(download|preview)", path)
+        file_match = _FILE_SERVE_RE.fullmatch(path)
         if file_match:
             if self._require_auth():
                 file_id, mode = file_match.group(1), file_match.group(2)
@@ -441,7 +457,7 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
 
-        file_match = re.fullmatch(r"/api/files/([a-zA-Z0-9_-]+)", path)
+        file_match = _FILE_DELETE_RE.fullmatch(path)
         if file_match:
             if self._require_auth() and self._require_writable():
                 deleted = self.server.store.delete_file(file_match.group(1))
@@ -457,7 +473,7 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "cleared": cleared})
             return
 
-        text_match = re.fullmatch(r"/api/texts/([a-zA-Z0-9_-]+)", path)
+        text_match = _TEXT_DELETE_RE.fullmatch(path)
         if text_match:
             if self._require_auth() and self._require_writable():
                 deleted = self.server.store.delete_text(text_match.group(1))
@@ -477,8 +493,22 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
             flags += "; Secure"
         return f"{PinAuthManager.COOKIE_NAME}={token}; {flags}; Max-Age={self.server.auth.ttl_seconds}"
 
-    def _send_cached_asset(self, raw_bytes: bytes, content_type: str, cache_control: str = "no-cache") -> None:
-        etag = f'"{hashlib.sha256(raw_bytes).hexdigest()[:16]}"'
+    def _send_cached_file(self, file_path: Path, content_type: str, cache_control: str = "no-cache") -> None:
+        stat = file_path.stat()
+        mtime_ns, size = stat.st_mtime_ns, stat.st_size
+        compressible = content_type.startswith("text/") or any(
+            tok in content_type for tok in ("javascript", "json", "svg+xml", "manifest")
+        )
+        with _STATIC_CACHE_LOCK:
+            cached = _STATIC_CACHE.get(file_path)
+            if cached is not None and cached[0] == mtime_ns and cached[1] == size:
+                _, _, raw_bytes, gz_bytes, etag = cached
+            else:
+                raw_bytes = file_path.read_bytes()
+                etag = f'"{hashlib.sha256(raw_bytes).hexdigest()[:16]}"'
+                gz_bytes = gzip.compress(raw_bytes, compresslevel=5) if (compressible and len(raw_bytes) >= 512) else None
+                _STATIC_CACHE[file_path] = (mtime_ns, size, raw_bytes, gz_bytes, etag)
+
         if self.headers.get("If-None-Match") == etag:
             self.send_response(HTTPStatus.NOT_MODIFIED)
             self.send_header("ETag", etag)
@@ -492,13 +522,11 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
             "Vary": "Accept-Encoding",
             "Referrer-Policy": "no-referrer",
         }
-        body = raw_bytes
-        compressible = content_type.startswith("text/") or any(
-            tok in content_type for tok in ("javascript", "json", "svg+xml", "manifest")
-        )
-        if compressible and "gzip" in accept_enc and len(raw_bytes) >= 512:
-            body = gzip.compress(raw_bytes, compresslevel=5)
+        if gz_bytes is not None and "gzip" in accept_enc:
+            body = gz_bytes
             headers["Content-Encoding"] = "gzip"
+        else:
+            body = raw_bytes
         self._send_bytes(body, content_type, cache_control=cache_control, extra_headers=headers)
 
     def _handle_index(self, query: dict[str, list[str]]) -> None:
@@ -534,7 +562,7 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
                 return
 
         index_path = STATIC_DIR / "index.html"
-        self._send_cached_asset(index_path.read_bytes(), "text/html; charset=utf-8", cache_control="no-cache")
+        self._send_cached_file(index_path, "text/html; charset=utf-8", cache_control="no-cache")
 
     def _handle_static(self, rel_name: str) -> None:
         if "/" in rel_name or "\\" in rel_name or rel_name.startswith("."):
@@ -555,7 +583,7 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
         content_type = mime or "application/octet-stream"
         if content_type.startswith("text/") or content_type.endswith(("javascript", "json", "svg+xml")):
             content_type += "; charset=utf-8"
-        self._send_cached_asset(file_path.read_bytes(), content_type, cache_control="public, max-age=300")
+        self._send_cached_file(file_path, content_type, cache_control="public, max-age=300")
 
     def _handle_info(self) -> None:
         authed = self._is_authenticated()
@@ -690,12 +718,23 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "File not found"}, status=HTTPStatus.NOT_FOUND)
             return
 
-        file_size = record.path.stat().st_size
+        file_stat = record.path.stat()
+        file_size = file_stat.st_size
         start = 0
         end = file_size - 1
         status = HTTPStatus.OK
 
         range_header = self.headers.get("Range")
+        preview_etag: str | None = None
+        if inline and not range_header:
+            preview_etag = f'"{record.id}-{file_size}-{file_stat.st_mtime_ns}"'
+            if self.headers.get("If-None-Match") == preview_etag:
+                self.send_response(HTTPStatus.NOT_MODIFIED)
+                self.send_header("ETag", preview_etag)
+                self.send_header("Cache-Control", "private, max-age=3600")
+                self.end_headers()
+                return
+
         if range_header and file_size > 0:
             match = _RANGE_RE.match(range_header.strip())
             if not match:
@@ -756,6 +795,9 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
         )
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        if preview_etag is not None:
+            self.send_header("ETag", preview_etag)
+            self.send_header("Cache-Control", "private, max-age=3600")
         if csp_header:
             self.send_header("Content-Security-Policy", csp_header)
         if status == HTTPStatus.PARTIAL_CONTENT:
@@ -766,15 +808,20 @@ class LanBeamRequestHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            with record.path.open("rb") as fh:
-                fh.seek(start)
+            buf_size = min(CHUNK_SIZE, content_len)
+            buf = bytearray(buf_size)
+            mv = memoryview(buf)
+            with record.path.open("rb", buffering=0) as fh:
+                if start > 0:
+                    fh.seek(start)
                 remaining = content_len
                 while remaining > 0:
-                    chunk = fh.read(min(CHUNK_SIZE, remaining))
-                    if not chunk:
+                    to_read = buf_size if remaining >= buf_size else remaining
+                    n = fh.readinto(mv[:to_read])
+                    if not n:
                         break
-                    self.wfile.write(chunk)
-                    remaining -= len(chunk)
+                    self.wfile.write(mv[:n])
+                    remaining -= n
         except (BrokenPipeError, ConnectionResetError, socket.timeout, OSError):
             return
 

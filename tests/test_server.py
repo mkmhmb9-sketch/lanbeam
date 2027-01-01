@@ -378,6 +378,32 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertFalse(orphan.exists())
             names = [f["name"] for f in store.list_files()]
             self.assertEqual(names, ["good.txt"])
+            store.close()
+
+    def test_preview_etag_304_cache(self) -> None:
+        with _RunningServer() as srv:
+            st, _, raw = srv.request(
+                "POST",
+                "/api/upload",
+                body=b"\x89PNG\r\n\x1a\n" + b"\x00" * 64,
+                headers={"X-Filename": "thumb.png"},
+            )
+            self.assertEqual(st, 201)
+            fid = json.loads(raw)["file"]["id"]
+
+            st1, hdrs1, body1 = srv.request("GET", f"/api/files/{fid}/preview")
+            self.assertEqual(st1, 200)
+            self.assertIn("etag", hdrs1)
+            self.assertIn("max-age=3600", hdrs1.get("cache-control", ""))
+            self.assertTrue(body1.startswith(b"\x89PNG"))
+
+            st2, _, body2 = srv.request(
+                "GET",
+                f"/api/files/{fid}/preview",
+                headers={"If-None-Match": hdrs1["etag"]},
+            )
+            self.assertEqual(st2, 304)
+            self.assertEqual(body2, b"")
 
 
 if __name__ == "__main__":
