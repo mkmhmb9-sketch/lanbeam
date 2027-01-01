@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-/// Calm matte slate-cobalt LanBeam emblem matching Desktop, Web, and Adaptive Icons.
+/// Unified 45-degree LanBeam brand emblem matching Desktop, Web, and Adaptive Icons.
 class LanBeamLogo extends StatelessWidget {
   const LanBeamLogo({super.key, this.size = 32});
 
@@ -10,19 +10,19 @@ class LanBeamLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final radius = size * 0.226;
+    final radius = size * 0.23;
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFF2557CC), Color(0xFF183D99)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF275AD0), Color(0xFF173A8C)],
         ),
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(
-          color: Colors.white.withValues(alpha: 0.14),
+          color: Colors.white.withValues(alpha: 0.16),
           width: math.max(0.6, size * 0.012),
         ),
       ),
@@ -38,57 +38,49 @@ class _LanBeamMarkPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final s = size.width / 512.0;
 
-    // Outer subtle wireless wave arc
-    final outerArcPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.46)
+    canvas.save();
+    canvas.translate(256 * s, 256 * s);
+    canvas.rotate(-math.pi / 4);
+    canvas.translate(-256 * s, -256 * s);
+
+    // Symmetric outer signal arcs (r = 148, centered at (256, 256))
+    final arcPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.38)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 20 * s
       ..strokeCap = StrokeCap.round;
-    canvas.drawArc(
-      Rect.fromCircle(center: Offset(256 * s, 242.38 * s), radius: 112 * s),
-      -math.pi / 2 - 0.7956,
-      1.5912,
-      false,
-      outerArcPaint,
-    );
 
-    // Inner wireless wave arc
-    final innerArcPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.88)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 20 * s
-      ..strokeCap = StrokeCap.round;
-    canvas.drawArc(
-      Rect.fromCircle(center: Offset(256 * s, 244.17 * s), radius: 68 * s),
-      -math.pi / 2 - 0.7836,
-      1.5673,
-      false,
-      innerArcPaint,
-    );
+    final arcRect = Rect.fromCircle(center: Offset(256 * s, 256 * s), radius: 148 * s);
+    // Top arc (from -150 deg to -30 deg => start -5*pi/6, sweep 2*pi/3)
+    canvas.drawArc(arcRect, -5 * math.pi / 6, 2 * math.pi / 3, false, arcPaint);
+    // Bottom arc (from 30 deg to 150 deg => start pi/6, sweep 2*pi/3)
+    canvas.drawArc(arcRect, math.pi / 6, 2 * math.pi / 3, false, arcPaint);
 
-    // Opposing bidirectional transfer arrows
+    // Bold opposing transfer arrows
     final arrowPaint = Paint()
       ..color = Colors.white
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 24 * s
+      ..strokeWidth = 30 * s
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
     // Upper arrow pointing right
-    canvas.drawLine(Offset(154 * s, 274 * s), Offset(352 * s, 274 * s), arrowPaint);
+    canvas.drawLine(Offset(166 * s, 212 * s), Offset(342 * s, 212 * s), arrowPaint);
     final rightHead = Path()
-      ..moveTo(314 * s, 240 * s)
-      ..lineTo(354 * s, 274 * s)
-      ..lineTo(314 * s, 308 * s);
+      ..moveTo(296 * s, 170 * s)
+      ..lineTo(346 * s, 212 * s)
+      ..lineTo(296 * s, 254 * s);
     canvas.drawPath(rightHead, arrowPaint);
 
     // Lower arrow pointing left
-    canvas.drawLine(Offset(358 * s, 352 * s), Offset(160 * s, 352 * s), arrowPaint);
+    canvas.drawLine(Offset(346 * s, 300 * s), Offset(170 * s, 300 * s), arrowPaint);
     final leftHead = Path()
-      ..moveTo(198 * s, 318 * s)
-      ..lineTo(158 * s, 352 * s)
-      ..lineTo(198 * s, 386 * s);
+      ..moveTo(216 * s, 258 * s)
+      ..lineTo(166 * s, 300 * s)
+      ..lineTo(216 * s, 342 * s);
     canvas.drawPath(leftHead, arrowPaint);
+
+    canvas.restore();
   }
 
   @override

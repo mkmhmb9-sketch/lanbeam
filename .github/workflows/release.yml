@@ -158,11 +158,11 @@ jobs:
 
           > **Lưu ý lần đầu chạy trên Windows:** Vì là phần mềm mã nguồn mở miễn phí (không có chứng chỉ ký số thương mại), nếu hiện *Windows protected your PC (SmartScreen)*, hãy bấm **More info → Run anyway** và cho phép quyền **Private networks** khi Windows Firewall hỏi.
 
-          ### Tối ưu hiệu năng & dung lượng trong ${TAG}
-          - **Tăng tốc truyền tệp trên Python Server**: Nâng kích thước khối truyền từ 256 KB lên **1 MB** kèm bộ đệm tái sử dụng (\`readinto\`), bật \`TCP_NODELAY\` & bộ đệm socket 1 MB, cache tệp tĩnh (raw + gzip + \`ETag\`) trong RAM và thêm cache \`ETag\`/\`304\` cho ảnh xem trước (thumbnail tải tức thì không tải lại).
-          - **Tối ưu tốc độ & chống tràn RAM trên Mobile**: Giới hạn tần suất cập nhật giao diện tiến trình xuống **10 lần/giây** thay vì gọi \`setState()\` hàng nghìn lần/giây theo từng gói TCP, tăng khối flush upload lên 1 MB, thêm cơ chế xả đĩa 2 MB chống tràn RAM khi nhận/tải video dung lượng nhiều GB, và tăng tốc dò thiết bị LAN.
-          - **Thu gọn dung lượng tệp \`.apk\` Android**: Bật nén mã **R8 (\`isMinifyEnabled\`)** và loại bỏ tài nguyên thừa (\`isShrinkResources\`) kèm bộ luật ProGuard an toàn.
-          - **Mượt hơn khi chia sẻ hàng trăm tệp**: Dùng thread pool giới hạn cho băm SHA-256, sửa độ phức tạp O(N^2) → O(N) khi thêm thư mục lớn, đồng thời gom sự kiện vẽ lại (coalescing/debounce) trên cả Desktop GUI và Web UI.
+          ### Nâng cấp nổi bật trong ${TAG} — Biểu tượng chữ ký mới & Giao diện tinh chỉnh sâu
+          - **Biểu tượng LanBeam chữ ký mới (góc nghiêng 45° đồng nhất)**: Thay thế thiết kế cũ bằng biểu tượng **hai mũi tên truyền đối xứng nghiêng 45° nằm gọn trong hai vòng sóng tín hiệu đối xứng** trên nền xanh oceanic slate-blue lì (\`#275AD0 → #173A8C\`), cực kỳ rõ nét ngay cả ở cỡ nhỏ 16px–34px và đồng bộ 100% trên Windows \`.ico\`, Android Adaptive Icon, iOS, Web UI và Desktop GUI.
+          - **Giao diện Mobile tinh tế hơn**: Nâng cấp 2 nút chính thành thẻ thao tác (Action Cards) có huy hiệu biểu tượng và mô tả ngắn rõ ràng, đồng thời bo góc nổi thanh tiến trình truyền tệp gọn gàng ở cả chế độ Khách và Phát Wi-Fi.
+          - **Web UI mượt và gọn trên cả máy tính lẫn điện thoại**: Loại bỏ hoàn toàn hiện tượng nhấp nháy khung trắng lúc mới tải, thu gọn vùng chọn tệp di động (390px) thành thanh ngang tiết kiệm diện tích, sửa lỗi rớt dòng dấu chấm ở thông tin tệp và tăng chiều sâu tinh tế cho chế độ Sáng/Tối.
+          - Giữ nguyên toàn bộ tối ưu tốc độ truyền 1 MB, chống tràn RAM, R8 Android và tính năng chia sẻ trực tiếp giữa 2 điện thoại từ \`v1.6.0\`.
           EOF
           )
 

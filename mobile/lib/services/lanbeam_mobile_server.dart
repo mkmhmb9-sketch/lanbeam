@@ -331,7 +331,7 @@ class LanBeamMobileServer {
           final reply = utf8.encode(jsonEncode({
             'ok': true,
             'app': 'LanBeam',
-            'version': '1.6.0',
+            'version': '1.7.0',
             'host_name': displayName,
             'port': port,
             'scheme': 'http',
@@ -657,7 +657,7 @@ class LanBeamMobileServer {
           await _sendJson(req.response, {
             'ok': true,
             'app': 'LanBeam',
-            'version': '1.6.0',
+            'version': '1.7.0',
             'host_name': displayName,
             'port': port,
             'scheme': 'http',
@@ -671,7 +671,7 @@ class LanBeamMobileServer {
           final primaryIp = _addresses.isNotEmpty ? _addresses.first.ip : '127.0.0.1';
           await _sendJson(req.response, {
             'app': 'LanBeam',
-            'version': '1.6.0',
+            'version': '1.7.0',
             'host_name': displayName,
             'scheme': 'http',
             'device_type': 'mobile',

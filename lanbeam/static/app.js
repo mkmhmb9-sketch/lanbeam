@@ -554,7 +554,13 @@
 
       const meta = document.createElement("div");
       meta.className = "file-meta";
-      meta.innerHTML = `<span>${formatBytes(file.size)}</span><span>•</span><span>${escapeHtml(file.sender || "")}</span><span>•</span><span>${formatRelativeTime(file.created_at)}</span>`;
+      const summaryParts = [formatBytes(file.size)];
+      if (file.sender) summaryParts.push(file.sender);
+      summaryParts.push(formatRelativeTime(file.created_at));
+      const summary = document.createElement("span");
+      summary.className = "file-meta-summary";
+      summary.textContent = summaryParts.join(" · ");
+      meta.appendChild(summary);
       if (file.sha256_short) {
         const hash = document.createElement("span");
         hash.className = "file-hash";

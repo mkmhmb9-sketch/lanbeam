@@ -1,20 +1,20 @@
 /* LanBeam — Offline-First Scandinavian Industrial Utility Design System */
 
 :root {
-  --bg-canvas: #F6F6F3;
+  --bg-canvas: #F5F6F3;
   --bg-surface: #FFFFFF;
-  --bg-subtle: #F1F1EC;
-  --bg-hover: #E9E9E2;
-  --border-hairline: #E4E4DD;
-  --border-strong: #CECEC5;
+  --bg-subtle: #F0F1EC;
+  --bg-hover: #E7E8E1;
+  --border-hairline: #E4E5DF;
+  --border-strong: #CDD0C8;
 
-  --ink-primary: #171715;
-  --ink-secondary: #5C5C56;
-  --ink-muted: #84847C;
+  --ink-primary: #16181D;
+  --ink-secondary: #5B606A;
+  --ink-muted: #828792;
 
-  --accent: #2155CD;
-  --accent-hover: #1945AD;
-  --accent-soft: #EEF3FC;
+  --accent: #2353C4;
+  --accent-hover: #1B44A6;
+  --accent-soft: #ECF2FC;
 
   --success: #15803D;
   --success-soft: #E9F7EF;
@@ -27,9 +27,9 @@
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
-  --shadow-sm: 0 1px 2px rgba(21, 21, 19, 0.04);
-  --shadow-md: 0 8px 24px rgba(21, 21, 19, 0.07);
-  --shadow-lg: 0 20px 48px rgba(21, 21, 19, 0.14);
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 1px rgba(15, 23, 42, 0.02);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.07);
+  --shadow-lg: 0 20px 48px rgba(15, 23, 42, 0.14);
 
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
@@ -38,20 +38,20 @@
 }
 
 [data-theme="dark"] {
-  --bg-canvas: #111215;
-  --bg-surface: #191B20;
-  --bg-subtle: #21242B;
-  --bg-hover: #282C35;
-  --border-hairline: #2A2D36;
-  --border-strong: #3C414F;
+  --bg-canvas: #101216;
+  --bg-surface: #171A20;
+  --bg-subtle: #20242C;
+  --bg-hover: #282D37;
+  --border-hairline: #282C36;
+  --border-strong: #3B4150;
 
-  --ink-primary: #ECEEF2;
-  --ink-secondary: #A1A8B5;
-  --ink-muted: #707887;
+  --ink-primary: #EEF1F6;
+  --ink-secondary: #9EA6B5;
+  --ink-muted: #6E7687;
 
-  --accent: #5B8DEF;
-  --accent-hover: #719DF2;
-  --accent-soft: rgba(91, 141, 239, 0.14);
+  --accent: #6090F0;
+  --accent-hover: #75A0F3;
+  --accent-soft: rgba(96, 144, 240, 0.14);
 
   --success: #34D399;
   --success-soft: rgba(52, 211, 153, 0.12);
@@ -61,9 +61,9 @@
   --warning: #E5A93B;
   --warning-soft: rgba(229, 169, 59, 0.12);
 
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
-  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.35);
-  --shadow-lg: 0 24px 56px rgba(0, 0, 0, 0.52);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.36);
+  --shadow-lg: 0 24px 56px rgba(0, 0, 0, 0.54);
 }
 
 *, *::before, *::after {
@@ -375,14 +375,14 @@ html, body {
 /* --- Dropzone --- */
 
 .dropzone-card {
-  padding: 16px;
+  padding: 12px;
 }
 
 .dropzone {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 20px 22px;
+  gap: 14px;
+  padding: 16px 18px;
   border: 1.5px dashed var(--border-strong);
   border-radius: var(--radius-md);
   background: var(--bg-subtle);
@@ -576,13 +576,8 @@ html, body {
   transform: scale(1.06);
 }
 
-@keyframes rowFadeIn {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
 .file-row, .text-item {
-  animation: rowFadeIn 160ms ease-out;
+  transition: background var(--transition-fast);
 }
 
 /* --- Section Headers --- */
@@ -726,10 +721,16 @@ html, body {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  min-width: 0;
   font-size: 12px;
   color: var(--ink-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+.file-meta-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .file-hash {
@@ -1293,10 +1294,29 @@ html, body {
     padding: 10px 14px;
   }
 
+  .dropzone-card {
+    padding: 10px;
+  }
+
   .dropzone {
-    flex-direction: column;
-    text-align: center;
-    padding: 20px 16px;
+    flex-direction: row;
+    text-align: left;
+    gap: 12px;
+    padding: 12px 14px;
+  }
+
+  .dropzone-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+  }
+
+  .dropzone-title {
+    font-size: 14px;
+  }
+
+  .dropzone-hint {
+    display: none;
   }
 
   .section-controls {
@@ -1312,7 +1332,8 @@ html, body {
   }
 
   .file-row {
-    padding: 12px 14px;
+    padding: 11px 14px;
+    gap: 11px;
   }
 
   .file-hash {

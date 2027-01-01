@@ -16,8 +16,8 @@ class LanBeamMobileApp extends StatefulWidget {
 }
 
 class _LanBeamMobileAppState extends State<LanBeamMobileApp> {
-  static const _brandBlue = Color(0xFF2155CD);
-  static const _brandBlueDark = Color(0xFF5B8DEF);
+  static const _brandBlue = Color(0xFF2353C4);
+  static const _brandBlueDark = Color(0xFF6090F0);
   final AppSettings _settings = AppSettings();
 
   @override
@@ -34,18 +34,18 @@ class _LanBeamMobileAppState extends State<LanBeamMobileApp> {
 
   ThemeData _buildTheme(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
-    final surfaceColor = isDark ? const Color(0xFF191B20) : const Color(0xFFFFFFFF);
-    final scaffoldBg = isDark ? const Color(0xFF111215) : const Color(0xFFF6F6F3);
-    final outlineColor = isDark ? const Color(0xFF2A2D36) : const Color(0xFFE4E4DD);
-    final subtleColor = isDark ? const Color(0xFF22252C) : const Color(0xFFEFEFEB);
+    final surfaceColor = isDark ? const Color(0xFF171A20) : const Color(0xFFFFFFFF);
+    final scaffoldBg = isDark ? const Color(0xFF101216) : const Color(0xFFF5F6F3);
+    final outlineColor = isDark ? const Color(0xFF282C36) : const Color(0xFFE4E5DF);
+    final subtleColor = isDark ? const Color(0xFF20242C) : const Color(0xFFF0F1EC);
 
     final scheme = ColorScheme.fromSeed(
       seedColor: _brandBlue,
       brightness: brightness,
       primary: isDark ? _brandBlueDark : _brandBlue,
-      onPrimary: isDark ? const Color(0xFF0B1426) : Colors.white,
-      primaryContainer: isDark ? const Color(0xFF1E2B45) : const Color(0xFFEBF1FC),
-      onPrimaryContainer: isDark ? const Color(0xFFD6E4FF) : const Color(0xFF173D99),
+      onPrimary: isDark ? const Color(0xFF0A1429) : Colors.white,
+      primaryContainer: isDark ? const Color(0xFF1C2944) : const Color(0xFFECF2FC),
+      onPrimaryContainer: isDark ? const Color(0xFFD6E4FF) : const Color(0xFF173A8C),
       surface: surfaceColor,
       surfaceContainerHighest: subtleColor,
       outlineVariant: outlineColor,
@@ -81,6 +81,7 @@ class _LanBeamMobileAppState extends State<LanBeamMobileApp> {
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
+        height: 66,
         backgroundColor: surfaceColor,
         surfaceTintColor: Colors.transparent,
         indicatorColor: scheme.primaryContainer,

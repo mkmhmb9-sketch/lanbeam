@@ -448,41 +448,130 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 ),
                 const SizedBox(height: 18),
 
-                // Primary QR Scan CTA (Join a PC or another Phone)
-                FilledButton.icon(
-                  onPressed: _connecting ? null : _scanQr,
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(52),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
-                  icon: _connecting
-                      ? SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: cs.onPrimary),
-                        )
-                      : const Icon(Icons.qr_code_scanner_rounded, size: 21),
-                  label: Text(
-                    vi ? 'Quét mã QR để kết nối' : 'Scan QR Code to Join',
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                // Primary QR Scan Action Card (Join a PC or another Phone)
+                Material(
+                  color: cs.primary,
+                  borderRadius: BorderRadius.circular(16),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: _connecting ? null : _scanQr,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: cs.onPrimary.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: _connecting
+                                ? Padding(
+                                    padding: const EdgeInsets.all(11),
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.2,
+                                      color: cs.onPrimary,
+                                    ),
+                                  )
+                                : Icon(Icons.qr_code_scanner_rounded, color: cs.onPrimary, size: 22),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  vi ? 'Quét mã QR để kết nối' : 'Scan QR Code to Join',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: cs.onPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  vi
+                                      ? 'Kết nối nhanh với máy tính hoặc điện thoại đang phát'
+                                      : 'Join a PC or another phone sharing on this Wi-Fi',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: cs.onPrimary.withValues(alpha: 0.84),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: cs.onPrimary.withValues(alpha: 0.8),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 10),
 
-                // Phone-to-Phone Host Mode CTA
-                FilledButton.tonalIcon(
-                  onPressed: _connecting ? null : _startHosting,
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(50),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      side: BorderSide(color: cs.primary.withValues(alpha: 0.22)),
-                    ),
+                // Phone-to-Phone Host Mode Action Card
+                Material(
+                  color: cs.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: BorderSide(color: cs.outlineVariant),
                   ),
-                  icon: const Icon(Icons.wifi_tethering_rounded, size: 21),
-                  label: Text(
-                    vi ? 'Phát Wi-Fi từ máy này (2 điện thoại)' : 'Host from This Phone (Phone-to-Phone)',
-                    style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: _connecting ? null : _startHosting,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: cs.primaryContainer,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Icon(
+                              Icons.wifi_tethering_rounded,
+                              color: cs.onPrimaryContainer,
+                              size: 22,
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  vi
+                                      ? 'Phát Wi-Fi từ máy này (2 điện thoại)'
+                                      : 'Host from This Phone (Phone-to-Phone)',
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: cs.onSurface,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  vi
+                                      ? 'Tạo mã QR để máy khác hoặc iPhone quét gửi/nhận'
+                                      : 'Create a QR code for another phone or iPhone to join',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(Icons.chevron_right_rounded, color: cs.onSurfaceVariant),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
 
