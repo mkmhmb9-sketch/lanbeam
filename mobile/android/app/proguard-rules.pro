@@ -13,7 +13,8 @@
 -keep class com.google.mlkit.** { *; }
 -keep class dev.steenbakker.mobile_scanner.** { *; }
 
-# Avoid R8 failing on optional compile-only annotations from transitive dependencies
+# Avoid R8 failing on optional compile-only annotations and Flutter Play Core deferred-components stubs
+-dontwarn com.google.android.play.core.**
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
 -dontwarn org.codehaus.mojo.animal_sniffer.**
